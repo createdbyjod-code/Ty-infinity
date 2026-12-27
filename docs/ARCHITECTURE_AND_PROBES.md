@@ -17,7 +17,7 @@
 3. 对自身 UID 调用 `setpriority(PRIO_USER, my_uid, +10)` 会永久降低本进程调度优先级（改传 `-20` 可在 `find_user()` 之后因权限不足返回 `-EACCES`，达到零副作用的等效观测）；
 4. 并发 `Signature.initSign()` 的硬件槽位压测若先于常规密钥证明运行，会触发安全芯片 LRU 驱逐，干扰正常密钥操作。
 
-因此 `v2.4.9` 在 [hb_engine.c](../native-core/src/hb_engine.c)、[hb_snapshot.c](../native-core/src/hb_snapshot.c) 与 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中强制实施以下拓扑序：Phase 0–1 先冻结现场，再由 `HoneypotViewModel` 并发扇出独立的 Binder / 隔离进程引擎，兼顾零自污染与 50%–70% 提速。
+因此 `v2.4.10` 在 [hb_engine.c](../native-core/src/hb_engine.c)、[hb_snapshot.c](../native-core/src/hb_snapshot.c) 与 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中强制实施以下拓扑序：Phase 0–1 先冻结现场，再由 `HoneypotViewModel` 并发扇出独立的 Binder / 隔离进程引擎，兼顾零自污染与 50%–70% 提速。
 
 | 阶段 | 模式 | 执行内容与隔离机制 | 消费的检测项 |
 | :--- | :--- | :--- | :--- |
@@ -80,7 +80,7 @@
 - **`A11` 生物认证硬件密钥协议与边界校验（`biometric_key_protocol`）**
   - 离线集成官方 `Tencent/soter`（`:soter-core`，BSD-3-Clause；编译期 `:soter-stubs` 兼容 API 37+），覆盖华为 / 荣耀证书模式、Treble 前与 Treble 三种实现；未集成 SOTER 的 ROM 安全降级为「不可用」。
   - **`S1` / `S1b`**：纯 `BigInteger` RSASSA-PSS 离线验签，识别公开软件参考根、全零签名、固定占位公钥、已知公共中继设备标识、全零 `cpu_id` 与非正 `counter`。
-  - **`S2`**：未弹出生物认证即 `initSigh → finishSign`；结合 VINTF SOTER HAL 家族、AuthKey 验签与 challenge / UID 校验做 6 分支分类——高通 QSEE 原厂会直接拒绝（`-26`），联发科 Trustonic Kinibi 原厂会签发零指纹标识（`fid='0'`）回执，均判为正常；非零 `fid`、高通空 `fid`、HAL 与 `tee_n` 矛盾或验签失败判为伪造。
+  - **`S2`**：未弹出生物认证即 `initSigh → finishSign`；按固定优先级全量解析 VINTF SOTER HAL 家族（含 `vendor.xiaomi.hardware.soterservice`），结合 AuthKey RSASSA-PSS 验签与 challenge / UID 校验做协议级分类——高通 QSEE 原厂会直接拒绝（`-26`），联发科 Trustonic Kinibi 原厂签发零指纹标识（`fid='0'`），联发科豆荚 `ut_TEE` 等非高通原厂 TEE 可签发带真实缓存数值 `fid` 的合法回执（`STOCK_UNAUTH_CACHED_FID`），均判为正常；而高通平台未认证出签（无论空或非零 `fid`）、双向 HAL 与 `tee_n` 矛盾（如高通 HAL 却声称 `ut_TEE` 或非高通 HAL 声称 `QSEE`）、通用占位传感器名或验签 / challenge / UID 失败均判为伪造。
   - **`S3a` / `S3b`**：截断参数触发的裸 `IllegalArgumentException(msg=null)` 与尾随别名解析分叉。
   - **`S4`**：`ASK` / `AuthKey` / `getDeviceId()` 三端 `cpu_id` 闭环，以及主进程与隔离进程跨 UID 一致性；自动归一化 16 字节二进制与「ASCII 十六进制串 + 尾部 `\0`」两种设备标识编码。
   - **`S5` / `S6` / `S7`**：调用者 UID 回显、AuthKey←ASK 签名链，以及「服务已绑定存活 ↔ 包管理器可见 ↔ `Os.lstat` 路径存在」的可见性闭环。

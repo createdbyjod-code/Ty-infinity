@@ -17,7 +17,7 @@
 3. 自 UID への `setpriority(PRIO_USER, my_uid, +10)` は優先度を恒久的に下げます（代わりに `-20` を渡すと `find_user()` 通過後に `-EACCES` となり、副作用ゼロで同等の観測ができます）；
 4. 並列 `Signature.initSign()` のスロット負荷試験を通常の鍵証明より先に実行すると、セキュアエレメントの LRU 追い出しが発生します。
 
-そのため `v2.4.9` では [hb_engine.c](../native-core/src/hb_engine.c)・[hb_snapshot.c](../native-core/src/hb_snapshot.c)・[HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) にて以下の順序を厳格に適用し、Phase 0–1 で現場を凍結した後に独立エンジンを並列実行します（自己汚染ゼロで 50%–70% 高速化）：
+そのため `v2.4.10` では [hb_engine.c](../native-core/src/hb_engine.c)・[hb_snapshot.c](../native-core/src/hb_snapshot.c)・[HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) にて以下の順序を厳格に適用し、Phase 0–1 で現場を凍結した後に独立エンジンを並列実行します（自己汚染ゼロで 50%–70% 高速化）：
 
 | フェーズ | モード | 実行内容と隔離機構 | 対象の検査 |
 | :--- | :--- | :--- | :--- |
@@ -48,7 +48,7 @@
 - **`A8` リモートプロビジョニング・失効・起動状態判定（`att_rkp_crl_egreen`）**：依存ゼロ CBOR で `ProvisioningInfo (OID .30)` を解析。1,822 件の公式失効スナップショット（旧ルート `f92009e853b6b045` の非リーフ期限切れ免除に準拠）を照合し、Android 16/17 では `getSupplementaryAttestationInfo(MODULE_HASH)` を `Tag 724` と `/apex/apex-info-list.xml` で閉ループ検証。`NATIVE_GREEN` / `SELF_SIGNED_YELLOW` / `NATIVE_ORANGE` / `SPOOFED_GREEN (eGreen)` / `FORCED_OR_SPLIT_ORANGE (fOrange)` / `FAILED_RED` の 6 状態を出力します。
 - **`A9` 鍵ストア操作ハンドルライフサイクル・例外チェーン整合性（`att_binder_lifecycle`）**：合成操作ハンドル（`abort()` 後の `finish()` が空ボディの `-28`、Tier 1）、AOSP に存在しない異源エラー形式（Tier 1、純正の `Update failed for AppUid(...)` は除外）、`TAG_EARLY_BOOT_ONLY` の `-73` 必須（Tier 1）、Binder 往復基準で正規化した AES-GCM の人工遅延下限（Tier 2）、Qualcomm 限定の 17/35 スロット差分（Tier 2）。
 - **`A10` 鍵特性閉ループ・ラップ鍵インポート差分（`att_char_wrap_diff`）**：`H1` / `H1b` は `getKeyEntry()` で内部ハードウェア特性を取得し証明書・EC / AES 特性と照合、`H3a` は CTS `SecureKeyWrapper` インポート差分、`H4a` は 2 経路での `setMaxUsageCount(1)` 一致性を比較します。
-- **`A11` 生体認証ハードウェア鍵プロトコル・境界検証（`biometric_key_protocol`）**：公式 `Tencent/soter`（`:soter-core`、BSD-3-Clause）をオフライン統合し、証明書モード・Treble 前・Treble 実装に対応。`S1` / `S1b` は純 BigInteger RSASSA-PSS 検証と偽造特徴、`S2` は VINTF HAL・AuthKey 検証・challenge / UID による 6 分岐判定（Qualcomm の拒否 `-26` と MediaTek Trustonic のゼロ指紋 `fid='0'` はいずれも正常）、`S3a` / `S3b` は引数境界、`S4` は 3 者 `cpu_id` 閉ループとバイナリ／「ASCII 16 進 + `\0`」エンコードの自動正規化、`S5`–`S7` は UID・署名チェーン・可視性閉ループ、`S8` は TA 生存判定（旧インターフェースの空値は無視）、`S9`–`S11` は SDK 照合・HAL サービス状態・凍結／ディスク APK 監査。さらに `C3` / `C5` / `D2` と連携し、サービス隠蔽で「非対応」を装う状態を Tier 1（`FROZEN_OR_HIDDEN`）に格上げします。
+- **`A11` 生体認証ハードウェア鍵プロトコル・境界検証（`biometric_key_protocol`）**：公式 `Tencent/soter`（`:soter-core`、BSD-3-Clause）をオフライン統合し、証明書モード・Treble 前・Treble 実装に対応。`S1` / `S1b` は純 BigInteger RSASSA-PSS 検証と偽造特徴、`S2` は固定優先度の VINTF HAL（`vendor.xiaomi.hardware.soterservice` 含む）・AuthKey 検証・challenge / UID による判定（Qualcomm の拒否 `-26`、MediaTek Trustonic のゼロ指紋 `fid='0'`、署名検証済みの非 Qualcomm `ut_TEE` キャッシュ数値 `fid` はいずれも正常とし、双方向の HAL 矛盾や Qualcomm 未認証署名は Tier 1 で拒否）、`S3a` / `S3b` は引数境界、`S4` は 3 者 `cpu_id` 閉ループとバイナリ／「ASCII 16 進 + `\0`」エンコードの自動正規化、`S5`–`S7` は UID・署名チェーン・可視性閉ループ、`S8` は TA 生存判定（旧インターフェースの空値は無視）、`S9`–`S11` は SDK 照合・HAL サービス状態・凍結／ディスク APK 監査。さらに `C3` / `C5` / `D2` と連携し、サービス隠蔽で「非対応」を装う状態を Tier 1（`FROZEN_OR_HIDDEN`）に格上げします。
 
 ### 領域 B：ランタイム・プロセスメモリ・システムサービス（21 項目）
 

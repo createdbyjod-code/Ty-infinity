@@ -17,7 +17,7 @@
 3. 對自身 UID 呼叫 `setpriority(PRIO_USER, my_uid, +10)` 會永久降低本行程排程優先權（改傳 `-20` 可在 `find_user()` 之後因權限不足回傳 `-EACCES`，達成零副作用等效觀測）；
 4. 並發 `Signature.initSign()` 硬體槽位壓測若先於常規金鑰證明執行，會觸發安全晶片 LRU 驅逐並干擾正常金鑰操作。
 
-因此 `v2.4.9` 在 [hb_engine.c](../native-core/src/hb_engine.c)、[hb_snapshot.c](../native-core/src/hb_snapshot.c) 與 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中強制實施以下拓撲序（Phase 0–1 先凍結現場，再並發扇出獨立引擎，兼顧零自污染與 50%–70% 提速）：
+因此 `v2.4.10` 在 [hb_engine.c](../native-core/src/hb_engine.c)、[hb_snapshot.c](../native-core/src/hb_snapshot.c) 與 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中強制實施以下拓撲序（Phase 0–1 先凍結現場，再並發扇出獨立引擎，兼顧零自污染與 50%–70% 提速）：
 
 | 階段 | 模式 | 執行內容與隔離機制 | 消費的檢測項 |
 | :--- | :--- | :--- | :--- |
@@ -48,7 +48,7 @@
 - **`A8` 遠端設定、證書吊銷與啟動態判別（`att_rkp_crl_egreen`）**：零依賴 CBOR 解碼 `ProvisioningInfo (OID .30)`；內建 1,822 筆官方吊銷快照（遵守舊根 `f92009e853b6b045` 非葉子過期豁免）；Android 16/17 以 `getSupplementaryAttestationInfo(MODULE_HASH)` 與 `Tag 724` 及 `/apex/apex-info-list.xml` 閉環；輸出 `NATIVE_GREEN` / `SELF_SIGNED_YELLOW` / `NATIVE_ORANGE` / `SPOOFED_GREEN (eGreen)` / `FORCED_OR_SPLIT_ORANGE (fOrange)` / `FAILED_RED` 六態。
 - **`A9` 金鑰庫操作句柄生命週期與異常鏈一致性（`att_binder_lifecycle`）**：合成操作句柄（`abort()` 後 `finish()` 回傳空訊息體 `-28`，Tier 1）、AOSP 從未出現的異源錯誤格式（Tier 1，已排除原生 `Update failed for AppUid(...)`）、`TAG_EARLY_BOOT_ONLY` 必返 `-73`（Tier 1）、以 Binder 往返基線歸一化的 AES-GCM 人工延遲地板（Tier 2），以及僅限高通的 17/35 槽位差分（Tier 2）。
 - **`A10` 金鑰特徵閉環與包裝匯入差分（`att_char_wrap_diff`）**：`H1` / `H1b` 以 `getKeyEntry()` 解析底層硬體特徵並與證書及 EC / AES 特徵比對；`H3a` 執行 CTS `SecureKeyWrapper` 匯入差分；`H4a` 比較兩條路徑上 `setMaxUsageCount(1)` 的一致性。
-- **`A11` 生物認證硬體金鑰協議與邊界校驗（`biometric_key_protocol`）**：離線整合官方 `Tencent/soter`（`:soter-core`，BSD-3-Clause），涵蓋證書模式、Treble 前與 Treble 實作；`S1` / `S1b` 純大數 RSASSA-PSS 驗簽與偽造特徵；`S2` 依 VINTF HAL、AuthKey 驗簽與 challenge / UID 六分支判定（高通拒簽 `-26` 與聯發科 Trustonic 零指紋 `fid='0'` 均為正常）；`S3a` / `S3b` 參數邊界；`S4` 三端 `cpu_id` 閉環並自動正規化二進位與「ASCII 十六進位 + `\0`」編碼；`S5`–`S7` UID、簽章鏈與可見性閉環；`S8` TA 存活判定（舊介面回傳空值不計入）；`S9`–`S11` SDK 交叉核驗、HAL 服務狀態與凍結／磁碟 APK 審計；並與 `C3` / `C5` / `D2` 聯合，在服務遭隱藏偽裝「不支援」時升級為 Tier 1（`FROZEN_OR_HIDDEN`）。
+- **`A11` 生物認證硬體金鑰協議與邊界校驗（`biometric_key_protocol`）**：離線整合官方 `Tencent/soter`（`:soter-core`，BSD-3-Clause），涵蓋證書模式、Treble 前與 Treble 實作；`S1` / `S1b` 純大數 RSASSA-PSS 驗簽與偽造特徵；`S2` 依固定優先序 VINTF HAL（含 `vendor.xiaomi.hardware.soterservice`）、AuthKey 驗簽與 challenge / UID 判定（高通拒簽 `-26`、聯發科 Trustonic 零指紋 `fid='0'` 及非高通原廠 `ut_TEE` 已驗簽快取數值 `fid` 均為正常，同時雙向攔截 HAL 與 `tee_n` 矛盾及高通未認證出簽）；`S3a` / `S3b` 參數邊界；`S4` 三端 `cpu_id` 閉環並自動正規化二進位與「ASCII 十六進位 + `\0`」編碼；`S5`–`S7` UID、簽章鏈與可見性閉環；`S8` TA 存活判定（舊介面回傳空值不計入）；`S9`–`S11` SDK 交叉核驗、HAL 服務狀態與凍結／磁碟 APK 審計；並與 `C3` / `C5` / `D2` 聯合，在服務遭隱藏偽裝「不支援」時升級為 Tier 1（`FROZEN_OR_HIDDEN`）。
 
 ### 域 B：執行時、行程空間與系統服務（21 項）
 

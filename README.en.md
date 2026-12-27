@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🍯 Honeypot Detector (`v2.4.9`)
+# 🍯 Honeypot Detector (`v2.4.10`)
 
 **Deterministic Honeypot Probe & System Integrity Research Framework for Non-Root Android 13–18 Sandboxes**
 
@@ -37,7 +37,7 @@
 
 ## 1. Architecture & Zero-Pollution 6-Phase Pipeline
 
-Running checks in arbitrary order makes them interfere with each other (an early `fork()` changes memory page state, an early library load changes linker state, and concurrent hardware key operations evict each other's slots). `v2.4.9` therefore orders all checks into 6 phases by side-effect level: the first two phases "freeze the scene" with read-only sampling, later phases run checks with side effects, and anything that alters process state runs in a disposable child process or a separate process.
+Running checks in arbitrary order makes them interfere with each other (an early `fork()` changes memory page state, an early library load changes linker state, and concurrent hardware key operations evict each other's slots). `v2.4.10` therefore orders all checks into 6 phases by side-effect level: the first two phases "freeze the scene" with read-only sampling, later phases run checks with side effects, and anything that alters process state runs in a disposable child process or a separate process.
 
 ```mermaid
 flowchart TD
@@ -145,7 +145,7 @@ flowchart TD
 | Vendor / Platform | Legitimate Production Differences Handled | Zero-FP Strategy |
 | :--- | :--- | :--- |
 | **OnePlus / OPPO / Realme (OnePlus 15 · OPD2404 · RMX5060, etc.)** | Vendor read-only overlays (`/my_*`, `/mnt/opex`); cross-generation TEE and StrongBox versions; MediaTek Trustonic returns a zero fingerprint ID for unauthenticated signing and a text-encoded device ID | Structural read-only overlay whitelist; cross-generation versions allowed; automatic module-hash API on Android 16+; biometric protocol judged by signatures and hardware declarations with device ID encoding normalization |
-| **Xiaomi / Redmi (Xiaomi 17 Pro Max · K80 Ultra · K60 · HyperOS 3/4)** | HyperOS read-only overlays (`/mnt/vendor/mi_product/`); CN-ROM StrongBox without remote provisioning; MediaTek attest-key certificate template differences; SOTER service under `/product/app` with an empty legacy interface | Extended vendor overlay whitelist; non-attested liveness check for unprovisioned StrongBox; legitimate template exemptions; biometric liveness no longer relies on the legacy interface, and `/product/app` is covered by tri-process view diff |
+| **Xiaomi / Redmi (Xiaomi 17 Pro Max · K80 Ultra · 2604FRK1EC · K60 · HyperOS 3/4)** | HyperOS read-only overlays (`/mnt/vendor/mi_product/`); CN-ROM StrongBox without remote provisioning; MediaTek attest-key certificate template differences; SOTER service under `/product/app` with an empty legacy interface, and MediaTek `ut_TEE` returns a cached non-zero hardware fingerprint ID on unauthenticated signing | Extended vendor overlay whitelist; non-attested liveness check for unprovisioned StrongBox; legitimate template exemptions; biometric protocol cross-checks TEE labels bidirectionally against the VINTF HAL family, accepts valid signed non-QTI cached-fid receipts, ignores the empty legacy interface, and covers `/product/app` in tri-process view diff |
 | **Samsung / vivo / Huawei / Pixel** | Samsung extended security attributes; legitimate cross-partition vendor patch lag; Huawei non-GMS devices with their own root; expired Google legacy root | Allow Samsung attributes; same-partition patch comparison only; recognize Huawei root; follow Google's legacy root expiry exemption |
 | **LineageOS / ROMs without SOTER** | No biometric hardware key service; some keystores return empty exception messages | Biometric check safely degrades to "unavailable"; native layer guards against empty strings to prevent crashes |
 

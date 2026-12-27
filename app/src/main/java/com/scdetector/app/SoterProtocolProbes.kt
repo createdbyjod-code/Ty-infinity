@@ -683,7 +683,9 @@ object SoterProtocolProbes {
                 if (exp == null) {
                     j.put("ok", false).put("err", "parse_null")
                 } else {
+                    val isEmptyRedacted = (exp.excCode == 0 && exp.present != 0 && exp.resultCode == 0 && exp.data.isEmpty())
                     j.put("ok", exp.excCode == 0 && exp.present != 0 && exp.resultCode == 0 && exp.data.isNotEmpty())
+                    if (isEmptyRedacted) j.put("redacted", true)
                     j.put("exc", exp.excCode)
                     j.put("rc", exp.resultCode)
                     j.put("len", exp.data.size)
@@ -742,7 +744,10 @@ object SoterProtocolProbes {
     @Volatile
     private var cachedVintfSoterHal: String? = null
 
-    /** Reads declared SOTER HAL vendor family from non-root readable VINTF manifests. */
+    /**
+     * Reads declared SOTER HAL vendor family from non-root readable VINTF manifests
+     * using deterministic family priority (independent of File.listFiles() ordering).
+     */
     private fun scanVintfSoterHal(): String {
         cachedVintfSoterHal?.let { return it }
         val dirs = listOf(
@@ -751,41 +756,26 @@ object SoterProtocolProbes {
             File("/vendor/etc/vintf"),
             File("/odm/etc/vintf"),
         )
-        var found = ""
+        val families = linkedSetOf<String>()
         for (d in dirs) {
             val files = runCatching { d.listFiles() }.getOrNull() ?: continue
             for (f in files) {
                 if (!f.isFile || !f.name.endsWith(".xml")) continue
                 val rawTxt = runCatching { f.readText() }.getOrNull() ?: continue
                 val txt = xmlCommentRegex.replace(rawTxt, "")
-                when {
-                    txt.contains("vendor.qti.hardware.soter") -> {
-                        found = "qti"
-                        break
-                    }
-                    txt.contains("vendor.trustonic.soter") -> {
-                        found = "trustonic"
-                        break
-                    }
-                    txt.contains("vendor.microtrust.hardware.soter") -> {
-                        found = "microtrust"
-                        break
-                    }
-                    txt.contains("vendor.mediatek.hardware.soter") -> {
-                        found = "mediatek"
-                        break
-                    }
-                    txt.contains("vendor.trustkernel.hardware.soter") -> {
-                        found = "trustkernel"
-                        break
-                    }
-                    found.isEmpty() && (txt.contains("ISoter") || txt.contains(".soter")) -> {
-                        found = "other"
-                    }
+                if (txt.contains("vendor.qti.hardware.soter")) families.add("qti")
+                if (txt.contains("vendor.trustonic.soter") || txt.contains("vendor.trustonic.hardware.soter")) {
+                    families.add("trustonic")
                 }
+                if (txt.contains("vendor.microtrust.hardware.soter")) families.add("microtrust")
+                if (txt.contains("vendor.mediatek.hardware.soter")) families.add("mediatek")
+                if (txt.contains("vendor.trustkernel.hardware.soter")) families.add("trustkernel")
+                if (txt.contains("vendor.xiaomi.hardware.soterservice")) families.add("xiaomi")
+                if (txt.contains("ISoter") || txt.contains(".soter")) families.add("other")
             }
-            if (found.isNotEmpty() && found != "other") break
         }
+        val priority = listOf("qti", "trustonic", "microtrust", "mediatek", "trustkernel", "xiaomi", "other")
+        val found = priority.firstOrNull { it in families }.orEmpty()
         cachedVintfSoterHal = found
         return found
     }
@@ -1237,6 +1227,7 @@ object SoterProtocolProbes {
             var s3bHit = false
             var s2Hit = false
             var s2UnauthZeroFid = false
+            var s2UnauthCachedFid = false
             var s2Class = "NOT_RUN"
             var s6ChainBad = false
             var s2InitRc = -999
@@ -1372,7 +1363,22 @@ object SoterProtocolProbes {
                                 fidTrim == "-1"
                             val isEmptyFid = fidTrim.isEmpty()
                             val isNonZeroFid = !isEmptyFid && !isZeroSentinel
-                            val isQseeLabel = s2TeeName.equals("QSEE", ignoreCase = true)
+                            val isNumericFid = fidTrim.toLongOrNull() != null ||
+                                fidTrim.toULongOrNull() != null ||
+                                (fidTrim.startsWith("0x", ignoreCase = true) &&
+                                    fidTrim.substring(2).toULongOrNull(16) != null)
+                            val teeTrim = s2TeeName.trim()
+                            val isQseeLabel = teeTrim.equals("QSEE", ignoreCase = true) ||
+                                teeTrim.equals("QTEE", ignoreCase = true) ||
+                                teeTrim.contains("qualcomm", ignoreCase = true)
+                            val isStubTeeLabel = teeTrim.lowercase(Locale.US) in
+                                setOf("fake", "test", "mock", "software", "stub", "fingerprint")
+                            val isStubFpLabel = s2FpName.trim().equals("fingerprint", ignoreCase = true)
+                            val socMfr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MANUFACTURER else ""
+                            val isQtiPlatform = vintfSoterHal == "qti" ||
+                                (vintfSoterHal.isEmpty() &&
+                                    (socMfr.equals("QTI", ignoreCase = true) || socMfr.contains("Qualcomm", ignoreCase = true)))
+                            val isNonQtiPlatform = vintfSoterHal.isNotEmpty() && vintfSoterHal != "qti"
 
                             when {
                                 s2ChallengeMatch == false || !s2UidOk || !s2SigOk -> {
@@ -1380,30 +1386,42 @@ object SoterProtocolProbes {
                                     s2Hit = true
                                     hard += "未认证硬件签名回执校验失败 [S2] (rawMatch=$s2ChallengeMatch, uidOk=$s2UidOk, sigSalt=$s2SigSalt)"
                                 }
-                                isNonZeroFid -> {
-                                    s2Class = "UNAUTH_NONZERO_FID"
-                                    s2Hit = true
-                                    hard += "未触发任何生物认证却签发非零指纹标识 [S2] (rc=0, len=$s2FinishLen, fid='$s2Fid', tee='$s2TeeName')"
-                                }
-                                isQseeLabel && vintfSoterHal.isNotEmpty() && vintfSoterHal != "qti" -> {
+                                (isQseeLabel && isNonQtiPlatform) ||
+                                    (isQtiPlatform && teeTrim.isNotEmpty() && !isQseeLabel) -> {
                                     s2Class = "TEE_HAL_MISMATCH"
                                     s2Hit = true
-                                    hard += "未认证签名声明 tee_n='QSEE' 与设备 VINTF HAL ('$vintfSoterHal') 矛盾 [S2] (fid='$s2Fid')"
+                                    hard += "未认证签名声明 tee_n='$s2TeeName' 与设备 VINTF HAL ('$vintfSoterHal') 矛盾 [S2] (fid='$s2Fid')"
                                 }
-                                isEmptyFid && (isQseeLabel || s2TeeName.isEmpty() || vintfSoterHal == "qti") -> {
+                                isEmptyFid && (isQseeLabel || teeTrim.isEmpty() || isQtiPlatform) -> {
                                     s2Class = "UNAUTH_EMPTY_FID_QSEE"
                                     s2Hit = true
                                     hard += "未触发任何生物认证即以空指纹标识完成硬件密钥签名 [S2] (rc=0, len=$s2FinishLen, fid='', tee='$s2TeeName')"
+                                }
+                                isNonZeroFid && (isQseeLabel || isQtiPlatform) -> {
+                                    s2Class = "UNAUTH_NONZERO_FID_QTI"
+                                    s2Hit = true
+                                    hard += "高通 TEE 未触发任何生物认证却签发非零指纹标识 [S2] (rc=0, len=$s2FinishLen, fid='$s2Fid', tee='$s2TeeName')"
                                 }
                                 isEmptyFid -> {
                                     s2Class = "UNAUTH_EMPTY_FID_NON_QTI"
                                     soft += "非高通 TEE 未认证完成签名且 fid 为空 [S2] (rc=0, len=$s2FinishLen, tee='$s2TeeName', hal='$vintfSoterHal')"
                                 }
-                                else -> {
+                                isZeroSentinel -> {
                                     // Valid AuthKey-signed receipt with explicit zero sentinel fid ("0")
                                     // and consistent challenge/UID/HAL (e.g. stock Trustonic Kinibi TA).
                                     s2Class = "STOCK_UNAUTH_ZERO_FID"
                                     s2UnauthZeroFid = true
+                                }
+                                isNonZeroFid && teeTrim.isNotEmpty() && !isStubTeeLabel && !isStubFpLabel && isNumericFid -> {
+                                    // Valid AuthKey-signed receipt from a non-QTI vendor TEE returning its
+                                    // cached hardware fid (e.g. stock Microtrust ut_TEE + Goodix on MediaTek).
+                                    s2Class = "STOCK_UNAUTH_CACHED_FID"
+                                    s2UnauthCachedFid = true
+                                }
+                                else -> {
+                                    s2Class = "UNAUTH_NONZERO_FID"
+                                    s2Hit = true
+                                    hard += "未触发任何生物认证却签发异常非零指纹标识 [S2] (rc=0, len=$s2FinishLen, fid='$s2Fid', tee='$s2TeeName', fp='$s2FpName')"
                                 }
                             }
                         }
@@ -1416,6 +1434,7 @@ object SoterProtocolProbes {
             raw.put("s2Hit", s2Hit)
             raw.put("s2Class", s2Class)
             raw.put("s2UnauthZeroFid", s2UnauthZeroFid)
+            raw.put("s2UnauthCachedFid", s2UnauthCachedFid)
             raw.put("s2FinishRc", s2FinishRc)
             raw.put("s2FinishLen", s2FinishLen)
             raw.put("s2Fid", s2Fid)

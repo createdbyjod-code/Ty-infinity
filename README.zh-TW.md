@@ -1,41 +1,55 @@
 <div align="center">
 
-# 🍯 Honeypot Detector (`v2.6.0`)
+<img src="docs/assets/logo.svg" width="96" height="96" alt="Honeypot Detector Logo" />
 
-**面向 Android 13–18 無 Root 沙盒的確定性蜜罐探針與系統完整性研究框架**
+# Honeypot Detector
+
+**面向 Android 9–18（重點覆蓋 13–18）無特權應用沙盒的確定性系統完整性研究框架**
 
 [简体中文](README.md) · [English](README.en.md) · **繁體中文** · [日本語](README.ja.md)
 
-[![Android](https://img.shields.io/badge/Android-13%E2%80%9318%20(API%2033%E2%80%9338)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://source.android.com/)
-[![Architecture](https://img.shields.io/badge/Arch-ARM64%20%C2%B7%20ARM32%20%C2%B7%20x86__64-0091BD?style=flat-square)](https://developer.android.com/ndk/guides/abis)
+[![Release](https://img.shields.io/github/v/release/mingzun09/Honeypot-Detector?style=flat-square&color=F59E0B&label=Release)](https://github.com/mingzun09/Honeypot-Detector/releases/latest)
+[![Android](https://img.shields.io/badge/Android-9%E2%80%9318%20(API%2028%2B%20%C2%B7%20Focus%2013%E2%80%9318)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://source.android.com/)
+[![Native](https://img.shields.io/badge/Core-Zero--STL%20C%2B%2B20%20%C2%B7%20Kotlin-00599C?style=flat-square)](#一多語言核心架構與零污染流水線)
+[![ABI](https://img.shields.io/badge/ABI-arm64--v8a%20%C2%B7%20armeabi--v7a%20%C2%B7%20x86__64-0091BD?style=flat-square)](https://developer.android.com/ndk/guides/abis)
 [![Page Size](https://img.shields.io/badge/Page%20Size-4KB%20%2F%2016KB%20Aligned-6750A4?style=flat-square)](https://developer.android.com/guide/practices/page-sizes)
-[![Sandbox](https://img.shields.io/badge/Sandbox-Non--Root%20%C2%B7%20Seccomp%3D2-0B57D0?style=flat-square)](#一整體架構與零污染流水線)
-[![UI](https://img.shields.io/badge/UI-Material%203%20Expressive%20%C2%B7%20EN%2FZH%20%C2%B7%20DayNight-D97706?style=flat-square)](#三用戶端體驗與結構化分析報告)
-[![Probes](https://img.shields.io/badge/Probes-53%20Honeypot%20Invariants-126B56?style=flat-square)](#二4-大技術域與-53-項探針全景矩陣)
+[![Probes](https://img.shields.io/badge/Probes-53%20Deterministic%20Checks-126B56?style=flat-square)](#二4-大技術域與-53-項探針全景矩陣)
 [![License](https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square)](LICENSE)
-[![Attribution](https://img.shields.io/badge/Generated%20by-Gemini%20Neon%20(Research%20Only)-8B5CF6?style=flat-square)](#重要免責與來源聲明)
+
+[下載最新版 APK](https://github.com/mingzun09/Honeypot-Detector/releases/latest) · [架構與流水線](#一多語言核心架構與零污染流水線) · [53 項探針矩陣](#二4-大技術域與-53-項探針全景矩陣) · [用戶端與報告](#三用戶端體驗與結構化分析報告) · [多廠商校準](#四跨版本與多廠商oem實機校準摘要) · [建置與測試](#五建置測試與驗證指南windows-powershell) · [架構詳解](docs/ARCHITECTURE_AND_PROBES.zh-TW.md)
 
 </div>
 
 ---
 
-## 重要免責與來源聲明
-
-> **本專案程式碼、架構設計與技術文件均由 Gemini Neon 生成，僅供 Android 系統安全機制、底層完整性校驗原理與跨廠商相容性工程研究學習參考，不代表任何正式、商業或生產級別的檢測能力，亦不構成對任何裝置、系統或應用執行環境的安全背書。** 請勿將本專案直接用於生產風控、合規認證或任何違反當地法律法規與平台協議之用途。
-
----
-
-## 專案亮點
-
-- **零特權沙盒邊界**：只執行於一般應用沙盒（無 Root、無特殊權限），全部 53 項檢測離線完成；網路權限僅用於設定頁手動檢查更新（強制 HTTPS、僅允許 GitHub 網域、64KB 上限）。相容 Android 13–18、4KB / 16KB 頁大小與 ARMv8–v9。
-- **確定性「蜜罐」不變量**：不依賴粗放黑名單或高雜訊全域計時；每項檢測皆以原生系統中「不可能出現」的矛盾點與經自校準的確定性通道設計。53 項檢測標題全部採用中性異常描述（如「掛載拓撲、掛載間隙與疊加掛載異常」），不綁定任何特定工具名稱。
-- **完整取證，結論可追溯**：每項檢測都輸出結論摘要、核心證據串與全部原始採樣欄位（`rawEvidence`），便於複核與二次分析。
-- **離線證書鏈與硬體金鑰校驗**：內建 Google 官方硬體根證書（2016–2026，含後量子根）與 1,828 筆官方吊銷紀錄離線快照；整合官方 SOTER SDK 校驗生物認證硬體金鑰；將啟動狀態細分為「原生綠／自簽黃／偽裝綠／強制橙」等狀態並安全降級離線純 RKP。
-- **現代 Material 3 Expressive 用戶端**：卡片預設摺疊、展開即見完整取證；跟隨系統中英雙語、三檔深淺色與動態取色；一鍵匯出結構化 `.md` 分析報告。
+> [!IMPORTANT]
+> **研究用途與來源聲明**：本專案程式碼、架構設計與技術文件均由 **Gemini Neon** 生成，僅供 Android 系統安全機制、底層完整性校驗原理與跨廠商相容性工程研究學習參考，不代表任何正式、商業或生產級別的檢測能力，亦不構成對任何裝置、系統或應用執行環境的安全背書。請勿直接用於生產風控、合規認證或任何違反當地法律法規與平台協議之用途。
 
 ---
 
-## 一、整體架構與零污染流水線
+## 核心特性一覽
+
+| 維度 | `v2.6.0` 設計指標 |
+| :--- | :--- |
+| **執行邊界** | 一般無特權應用沙盒（無特殊權限、`Seccomp=2`），53 項檢測 100% 離線執行；網路權限僅用於設定頁手動檢查更新（強制 HTTPS、限定 GitHub 網域、64KB 回應上限）。 |
+| **原生底座** | 零 STL C++20（`-DANDROID_STL=none -fno-exceptions -fno-rtti -fno-use-cxa-atexit`）+ RAII 原語 + ARM64 / ARM32 / x86_64 最小系統呼叫抽象層，64 位元支援 16KB 頁對齊，零 `libc++` / `__cxa_atexit` 自污染。 |
+| **確定性不變量** | 全部 53 項檢測基於 AOSP 與 Linux 內核原始碼級行為不變量與自校準通道，標題皆採用中性異常表述，每項輸出完整結論摘要、核心證據串與全量 `rawEvidence` 原始欄位。 |
+| **金鑰與生物認證** | 內建 Google 官方硬體證明根證書（2016–2026，含後量子根）與 **1,828** 筆官方離線吊銷快照；整合官方 SOTER SDK（BSD-3-Clause）；支援 6 態啟動狀態判別與離線純 RKP 安全降級。 |
+| **用戶端與驗證** | Material 3 Expressive（預設摺疊卡片、中英雙語、三檔深淺色、動態取色、一鍵匯出 `.md` / JSON）；通過 33 項 JVM 單測、95 項原生雙架構（`x86_64` / `arm64-v8a`）單測與 Release Lint 0 錯誤校驗。 |
+
+---
+
+## 一、多語言核心架構與零污染流水線
+
+### 1.1 多語言職責邊界
+
+| 層級 | 技術棧 | 職責範圍與記憶體安全策略 |
+| :--- | :--- | :--- |
+| **底層系統呼叫層** | ARM64 / ARM32 / x86_64 最小組合語言（`hb_arch_syscall.hpp`、`hb_syscall_arm32.S`） | 提供直接系統呼叫封裝、`fork` 後非同步訊號安全呼叫與受控架構指令存取，非目標架構自動提供安全退化路徑。 |
+| **原生探針核心** | 零 STL C++20（`native-core/src/*.cpp`、`hb_raii.hpp`） | 使用 `ScopedFd`、`ScopedMmap`、`OwnedBuf`、`SafeJsonWriter`、`ScopedAIBinder`、`ScopedAParcel`、`CheckedSpan` 消除空指標與資源洩漏，不連結 `libc++` 避免污染連結器與退出回呼表。 |
+| **Android 編排與 UI** | Kotlin + Jetpack Compose MD3E（`app/src/main/java/...`） | 透過 `NativeProbeGateway` 與 `ProbePipelinePlanner` 解耦原生橋接與排程編排，支援跨子域定向探測、硬體金鑰證明解析、SOTER 協議校驗與結構化 `.md` 報告生成。 |
+
+### 1.2 6 階段零自污染流水線
 
 多項檢測若隨意混跑會互相干擾（例如提前 `fork()` 會改變記憶體頁狀態、提前載入函式庫會改變連結器狀態、並發佔用硬體金鑰槽位會互相驅逐）。因此 `v2.6.0` 依副作用大小將全部檢測排成 6 個階段：前兩階段先「凍結現場」唯讀採樣，後續階段再逐步執行有副作用的檢測，並把會改變行程狀態的操作放進一次性子行程或獨立行程中完成。
 
@@ -55,9 +69,18 @@ flowchart TD
 
 ## 二、4 大技術域與 53 項探針全景矩陣
 
-> 各項檢測的完整原理、原始碼依據與降級邊界請參閱：[docs/ARCHITECTURE_AND_PROBES.zh-TW.md](docs/ARCHITECTURE_AND_PROBES.zh-TW.md)。下表「檢測項」與 App 內卡片標題、展示標識一致。
+> [!TIP]
+> 各項檢測的完整原理、AOSP / Linux 內核原始碼依據與降級邊界請參閱 [docs/ARCHITECTURE_AND_PROBES.zh-TW.md](docs/ARCHITECTURE_AND_PROBES.zh-TW.md)。點擊下方任一技術域即可展開與 App 卡片一致的 53 項檢測清單。
 
-### 域 A：硬體證明與金鑰鏈（14 項）
+| 技術域 | 數量 | 核心覆蓋範圍 | 執行階段 |
+| :--- | :---: | :--- | :---: |
+| **域 A · 硬體證明與金鑰鏈** | **14** | 證書鏈與官方硬體根、DER / CBOR 解析、RKP 與 1,828 筆離線 CRL、KeyMint / StrongBox 協議邊界、原生 Keystore2 Binder、SOTER 生物認證硬體金鑰 | P2 · P3 · P4 · P5 |
+| **域 B · 執行時、行程空間與系統服務** | **22** | 核心 ELF 髒頁 / RELRO / BTI / 程式碼段與 2,048 庫 GOT 審計、Bionic `atexit`、CFI 影子頁、雙層 `rt_sigaction`、SELinux 策略審計、跨服務可見性與安裝會話校驗 | P0 · P2 · P3 · P4 · P5 |
+| **域 C · 掛載拓撲與檔案系統** | **9** | 唯讀分區中繼資料與目錄實體佈局、8 KiB 串流唯讀映射校驗、跨掛載重新命名邊界、掛載拓撲與傳播組過濾、句柄與 `inotify` 底層一致性 | P0 · P1 · P3 |
+| **域 D · 內核底座與安全策略** | **8** | 隔離孵化器安全狀態頁、三行程掛載與目錄視野差分、屬性共享記憶體域、行程入口與 vDSO / CPU 標識、系統呼叫 ABI 哨兵頁與策略時間戳斷層 | P0 · P3 · P4 · P5 |
+
+<details>
+<summary><strong>域 A：硬體證明與金鑰鏈（14 項）</strong></summary>
 
 | 編號 | 檢測項（展示標識） | 階段 | 檢測原理 |
 | :--- | :--- | :---: | :--- |
@@ -76,7 +99,10 @@ flowchart TD
 | **A10** | 金鑰特徵閉環與包裝匯入差分（`att_char_wrap_diff`） | P4 | 比對證書聲明與金鑰庫底層紀錄的硬體特徵，並透過包裝金鑰匯入、單次使用差分行為識別證明鏈竄改。 |
 | **A11** | 生物認證硬體金鑰協議與邊界校驗（`biometric_key_protocol`） | P5 | 整合官方 SOTER SDK，校驗生物認證硬體金鑰的簽章根、未認證簽章拒絕行為、參數邊界、裝置識別一致性與安全環境（TA）存活狀態；相容各廠商合法差異，並聯合 C3 / C5 / D2 / B16 識別「服務遭隱藏後偽裝為不支援」。 |
 
-### 域 B：執行時、行程空間與系統服務（22 項）
+</details>
+
+<details>
+<summary><strong>域 B：執行時、行程空間與系統服務（22 項）</strong></summary>
 
 | 編號 | 檢測項（展示標識） | 階段 | 檢測原理 |
 | :--- | :--- | :---: | :--- |
@@ -85,7 +111,7 @@ flowchart TD
 | **B3** | 行程退出回呼表指標合法性與重壓實代數（`bionic_atexit_audit`） | P0 | 遍歷退出回呼表，確認每個回呼都指向已登記的系統庫程式碼，並校驗回呼表重壓實的數學規律。 |
 | **B4** | 記憶體映射與連結器閉環及隱身映像審計（`vma_linker_closure`） | P0 | 將記憶體映射與連結器已載入清單對帳，找出未登記可執行頁、抹除標頭的 ELF 映像、偽裝 JIT 快取與鎖定跳板頁。 |
 | **B5** | 核心共享庫程式碼段磁碟與記憶體一致性（`core_elf_text_audit`） | P0 | 將核心庫的記憶體程式碼段（最高 32MB）與磁碟檔案逐位元組比對。 |
-| **B5** | 全量符號跳轉表與全域偏移表歸屬審計（`full_elf_got_audit`） | P0 | 審計至多 256 個已載入函式庫的函式跳轉表項，確認全部指向合法函式入口。 |
+| **B5** | 全量符號跳轉表與全域偏移表歸屬審計（`full_elf_got_audit`） | P0 | 審計至多 2,048 個已載入函式庫的 `DT_REL` / `DT_RELA` 函式跳轉表項（分塊安全拷貝），確認全部指向合法函式入口。 |
 | **B5** | 行程句柄、匿名記憶體檔案與通訊端環境（`proc_fd_memfd_env`） | P0 | 檢查異常密封的匿名記憶體檔案、連向特權對端的通訊端與執行緒狀態（啟發式）。 |
 | **B6** | 使用者行程優先權系統呼叫雙向一致性（`user_prio_consistency`） | P3 | 比對依使用者查詢與設定優先權的雙向結果，並以「主動上下文切換計數 1:1 鎖步」識別遭使用者態通知機制攔截的系統呼叫。 |
 | **B6** | 核心存活系統錨點 UID 優先權查詢（`live_anchor_prio`） | P3 | 對必然執行中的系統元件 UID 查詢優先權，確認未被選擇性隱藏。 |
@@ -97,18 +123,21 @@ flowchart TD
 | **B9** | 全域 SELinux 策略類型與越權規則審計（`sepolicy_neverallow_audit`） | P5 | 於隔離孵化器中查詢內核策略，識別非原廠注入的策略類型與違反 Android 相容性規範（CTS neverallow）的越權規則。 |
 | **B10** | 控制流完整性影子頁零殘影校驗（`cfi_shadow_integrity`） | P0 | 掃描已駐留的控制流完整性影子頁，找出與所有已載入函式庫都對不上的永久殘影——即使注入程式碼自行卸載也會留下。 |
 | **B11** | 編譯守護抽象通訊端與編譯參數異常（`dex2oat_socket_audit`） | P3 | 探測由編譯器檔案中繼資料推導出的異常抽象通訊端與編譯參數降級；系統禁止讀取中繼資料時自動降級為「不可用」。 |
-| **B12** | 訊號處理器歸屬與備用訊號堆疊閉環（`sigaction_ownership`） | P0 | 唯讀查詢致命訊號的處理器與備用堆疊，確認全部落於已登記系統庫程式碼段內。 |
+| **B12** | 訊號處理器歸屬與備用訊號堆疊閉環（`sigaction_ownership`） | P0 | 對致命訊號執行使用者態與內核原始 `rt_sigaction` 雙層唯讀審計，確認處理器與備用堆疊均落於已登記系統庫程式碼段內。 |
 | **B13** | 隔離視角設定鏡像與活體行程一致性（`isolated_profile_cgroup`） | P5 | 於隔離行程中比對應用設定目錄與資料目錄、活體行程群組與優先權查詢結果，識別依應用的選擇性隱藏（應用卸載殘留不會誤報）。 |
 | **B14** | 使用者優先權查詢跨閾值響應階躍異常（`prio_threshold_step`） | P4 | 對不存在的 UID 在 10000 邊界兩側做對稱計時採樣，識別選擇性規則帶來的響應階躍（啟發式，含 1.5 秒逾時保護）。 |
 | **B15** | 行程早期讀寫記帳與通道自檢（`early_io_accounting`） | P5 | 比對名稱等長的一般行程與隔離行程在啟動最早時刻的內核讀寫計數，識別額外的二進位短寫通訊握手（啟發式，已過濾廠商日誌干擾）。 |
 | **B16** | 安裝會話套件存在性與側載紀錄閉環審計（`pkg_installer_oracle`） | P5 | 零權限結合增量安裝會話校驗短路差異（三點正負自校準 + 命中近鄰複核，零彈窗）與廠商唯讀側載紀錄，核驗高風險特權／注入管理套件並聯動 A11 反隱藏。 |
 
-### 域 C：掛載拓撲與檔案系統（9 項）
+</details>
+
+<details>
+<summary><strong>域 C：掛載拓撲與檔案系統（9 項）</strong></summary>
 
 | 編號 | 檢測項（展示標識） | 階段 | 檢測原理 |
 | :--- | :--- | :---: | :--- |
 | **C1** | 唯讀分區中繼資料屬性與合成節點異常（`vfs_ro_metadata`） | P1 | 唯讀分區檔案應保留檔案系統原生屬性標記、不可變位元與合法節點號範圍；並識別屬性自相矛盾的虛擬目錄。 |
-| **C2** | 隔離子行程唯讀映射與寫入權限異常（`vfs_ro_mmap_w_ok`） | P3 | 於一次性子行程中檢查唯讀檔案的寫入權限回傳值與映射後的裝置／節點資訊是否一致，識別遭重導至可寫分區的檔案。 |
+| **C2** | 隔離子行程唯讀映射與寫入權限異常（`vfs_ro_mmap_w_ok`） | P3 | 於一次性子行程中以 8 KiB 串流解析 `/proc/self/maps`，檢查唯讀檔案的寫入權限回傳值與映射後的裝置／節點資訊是否一致，識別遭重導至可寫分區的檔案。 |
 | **C3** | 唯讀目錄實體佈局與真實路徑異常（`vfs_ro_dirent`） | P1 | 校驗唯讀目錄的偏移、字典序、連結數與「目錄位元組帳本」，識別遭過濾隱藏的目錄項；即使目錄大小與連結數遭偽造也能發現。 |
 | **C4** | 跨掛載點重新命名邊界與暫時骨架目錄異常（`vfs_rename_boundary`） | P3 | 利用跨掛載點重新命名回傳的錯誤碼差異，識別隱藏的子掛載與暫時骨架目錄。 |
 | **C5** | 掛載拓撲、掛載間隙與疊加掛載異常（`vfs_mount_topology`） | P1 | 審計掛載表視圖一致性、孤立父掛載、後置掛載與非廠商疊加掛載（內建廠商合法唯讀疊加白名單），同時記錄經傳播組連續性過濾後的掛載標識間隙遙測（免疫強停冷啟時的內核號池碎片）。 |
@@ -117,7 +146,10 @@ flowchart TD
 | **C8** | 唯讀目錄定位冪等性與游標序列異常（`vfs_dir_lseek`） | P1 | 原生唯讀目錄的末端定位應可重複、目錄游標應為實體偏移；虛擬目錄視圖會暴露遞增的游標序列。 |
 | **C9** | 檔案事件監控底層裝置號與句柄異常（`vfs_inotify_fdinfo`） | P3 | 檔案監控句柄會暴露真實底層裝置號與節點號，與一般查詢結果不一致即代表存在重導。 |
 
-### 域 D：內核底座與安全策略（8 項）
+</details>
+
+<details>
+<summary><strong>域 D：內核底座與安全策略（8 項）</strong></summary>
 
 | 編號 | 檢測項（展示標識） | 階段 | 檢測原理 |
 | :--- | :--- | :---: | :--- |
@@ -127,8 +159,10 @@ flowchart TD
 | **D3** | 系統屬性共享記憶體域與唯讀屬性竄改（`prop_area_integrity`） | P0 | 審計屬性共享記憶體的域劃分、唯讀屬性寫入計數、刪除後留下的墓碑與實體分配順序。 |
 | **D4** | 行程入口錨點、內核版本與晶片標識一致（`kernel_entry_anchor`） | P4 | 比對行程入口位址的三個來源、vDSO 內核版本與處理器硬體標識。 |
 | **D1A** | 內核系統呼叫 ABI 優先序與哨兵頁校驗（`kernel_abi_guard`） | P4 | 於一次性子行程中以哨兵頁驗證系統呼叫參數校驗順序是否符合原生內核。 |
-| **D5** | 負長度截斷系統呼叫邊界行為異常（`abi_truncate_boundary`） | P4 | 原生內核對負長度截斷請求會直接失敗；若出現額外記憶體存取特徵即代表系統呼叫遭攔截。 |
+| **D5** | 負長度截斷系統呼叫邊界行為異常（`abi_truncate_boundary`） | P4 | 於 ARM64 驗證原生內核對負長度截斷請求的快速失敗與訪存邊界特徵；非 ARM64 架構自動安全降級為「不可用」。 |
 | **D6** | 策略節點時間戳斷層與服務軟重啟代際（`policy_timestamp_chronometer`） | P0 | 檢測策略節點修改時間與開機時間之間的斷層，以及核心服務的軟重啟代際計數。 |
+
+</details>
 
 ---
 
@@ -152,16 +186,46 @@ flowchart TD
 
 ---
 
-## 五、建置指令（Windows PowerShell）
+## 五、建置、測試與驗證指南（Windows PowerShell）
 
 ```powershell
+# 執行全部 Kotlin JVM 單元測試（33 項）
+.\gradlew.bat :app:testDebugUnitTest
+
+# 執行完整 Release Lint 靜態檢查（0 錯誤門禁）
+.\gradlew.bat :app:lintRelease
+
 # Debug 建置（無需本地簽章檔）
 .\gradlew.bat :app:assembleDebug
 
 # Release 建置（先複製 keystore.properties.example 為 keystore.properties）
 .\gradlew.bat :app:assembleRelease
+```
 
-# 透過 ADB 觸發單項或全量掃描（結果匯出至應用私有目錄 latest_report.json / latest_report.md）
+### 編譯獨立原生命令行工具與原生單元測試（`hb_cli` / `hb_unit_tests`）
+
+透過 CMake 開啟 `-DHB_BUILD_NATIVE_TOOLS=ON`（強制 `-DANDROID_STL=none`，可切換 `arm64-v8a` / `armeabi-v7a` / `x86_64`）：
+
+```powershell
+$sdk   = "$env:LOCALAPPDATA\Android\Sdk"
+$cmake = "$sdk\cmake\3.31.6\bin\cmake.exe"
+$ninja = "$sdk\cmake\3.31.6\bin\ninja.exe"
+$ndk   = "$sdk\ndk\27.3.13750724"
+
+& $cmake -S ".\app\src\main\cpp" -B ".\build-cli\arm64-v8a" -G Ninja `
+  -DCMAKE_MAKE_PROGRAM="$ninja" `
+  -DCMAKE_TOOLCHAIN_FILE="$ndk\build\cmake\android.toolchain.cmake" `
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 `
+  -DANDROID_STL=none -DHB_BUILD_NATIVE_TOOLS=ON
+
+& $cmake --build ".\build-cli\arm64-v8a" --target hb_cli hb_unit_tests
+```
+
+> [!NOTE]
+> 自 `v2.6.0` 起，外部 Intent 自動觸發掃描並落盤（`auto_run`）僅於 **Debug 建置**（`BuildConfig.DEBUG`）生效，Release 建置已預設關閉。
+
+```powershell
+# 透過 ADB 於 Debug 建置觸發單項或全量掃描（結果匯出至 latest_report.json / latest_report.md）
 adb shell "am start -n com.scdetector.app/.MainActivity --ez auto_run true --es probe A9,D6 --ez raw true"
 adb shell "am start -n com.scdetector.app/.MainActivity --ez auto_run true"
 ```

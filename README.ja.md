@@ -1,41 +1,55 @@
 <div align="center">
 
-# 🍯 Honeypot Detector (`v2.6.0`)
+<img src="docs/assets/logo.svg" width="96" height="96" alt="Honeypot Detector Logo" />
 
-**Android 13–18 非 Root サンドボックス向け 決定論的ハニーポットプローブ・システム整合性研究フレームワーク**
+# Honeypot Detector
+
+**Android 9–18（主に 13–18 対応）非特権アプリサンドボックス向け 決定論的システム整合性研究フレームワーク**
 
 [简体中文](README.md) · [English](README.en.md) · [繁體中文](README.zh-TW.md) · **日本語**
 
-[![Android](https://img.shields.io/badge/Android-13%E2%80%9318%20(API%2033%E2%80%9338)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://source.android.com/)
-[![Architecture](https://img.shields.io/badge/Arch-ARM64%20%C2%B7%20ARM32%20%C2%B7%20x86__64-0091BD?style=flat-square)](https://developer.android.com/ndk/guides/abis)
+[![Release](https://img.shields.io/github/v/release/mingzun09/Honeypot-Detector?style=flat-square&color=F59E0B&label=Release)](https://github.com/mingzun09/Honeypot-Detector/releases/latest)
+[![Android](https://img.shields.io/badge/Android-9%E2%80%9318%20(API%2028%2B%20%C2%B7%20Focus%2013%E2%80%9318)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://source.android.com/)
+[![Native](https://img.shields.io/badge/Core-Zero--STL%20C%2B%2B20%20%C2%B7%20Kotlin-00599C?style=flat-square)](#1-マルチ言語コアアーキテクチャと-6-フェーズパイプライン)
+[![ABI](https://img.shields.io/badge/ABI-arm64--v8a%20%C2%B7%20armeabi--v7a%20%C2%B7%20x86__64-0091BD?style=flat-square)](https://developer.android.com/ndk/guides/abis)
 [![Page Size](https://img.shields.io/badge/Page%20Size-4KB%20%2F%2016KB%20Aligned-6750A4?style=flat-square)](https://developer.android.com/guide/practices/page-sizes)
-[![Sandbox](https://img.shields.io/badge/Sandbox-Non--Root%20%C2%B7%20Seccomp%3D2-0B57D0?style=flat-square)](#1-アーキテクチャとゼロ汚染-6-フェーズパイプライン)
-[![UI](https://img.shields.io/badge/UI-Material%203%20Expressive%20%C2%B7%20EN%2FZH%20%C2%B7%20DayNight-D97706?style=flat-square)](#3-クライアント体験と構造化-markdown-レポート)
-[![Probes](https://img.shields.io/badge/Probes-53%20Honeypot%20Invariants-126B56?style=flat-square)](#2-4-大技術領域と-53-プローブ一覧)
+[![Probes](https://img.shields.io/badge/Probes-53%20Deterministic%20Checks-126B56?style=flat-square)](#2-4-大技術領域と-53-プローブ一覧)
 [![License](https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square)](LICENSE)
-[![Attribution](https://img.shields.io/badge/Generated%20by-Gemini%20Neon%20(Research%20Only)-8B5CF6?style=flat-square)](#免責事項クレジット)
+
+[最新 APK](https://github.com/mingzun09/Honeypot-Detector/releases/latest) · [アーキテクチャ](#1-マルチ言語コアアーキテクチャと-6-フェーズパイプライン) · [53 プローブ一覧](#2-4-大技術領域と-53-プローブ一覧) · [クライアントとレポート](#3-クライアント体験と構造化-markdown-レポート) · [マルチベンダー校正](#4-マルチベンダー実機キャリブレーション概要) · [ビルドとテスト](#5-ビルドテスト検証ガイドwindows-powershell) · [詳細ドキュメント](docs/ARCHITECTURE_AND_PROBES.ja.md)
 
 </div>
 
 ---
 
-## 免責事項・クレジット
-
-> **本プロジェクトのソースコード、アーキテクチャ設計およびドキュメントはすべて Gemini Neon によって生成されたものであり、Android セキュリティ機構・システム整合性検証原理・マルチベンダー互換性の研究および学習目的のみを意図しています。正式・商用・本番環境向けの検知能力を代表するものではなく、いかなる端末や実行環境の安全性も保証しません。** 本番リスク制御・コンプライアンス認証・法令や規約に反する用途での利用は行わないでください。
-
----
-
-## 主な特徴
-
-- **ゼロ特権サンドボックス**：通常のアプリサンドボックス内（非 Root、特殊権限なし）で動作し、全 53 項目の検査を完全オフラインで実行します。ネットワーク権限は設定画面での手動更新確認時のみ使用します（HTTPS 限定・GitHub ドメイン限定・64KB 上限）。Android 13–18、4KB / 16KB ページ、ARMv8–v9 に対応。
-- **決定論的「ハニーポット」不変量**：粗いブラックリストや高ノイズな全体計時に依存せず、純正システムでは起こり得ない矛盾と自己校正済みの決定論的チャネルで検証します。53 項目の名称はすべて中立的な異常記述（例：「マウントトポロジ・マウント ID 欠番・オーバーレイ異常」）で、特定ツール名には依存しません。
-- **完全なフォレンジック・追跡可能な判定**：各検査は結論サマリー、主要エビデンス文字列、全生サンプリングフィールド（`rawEvidence`）を出力し、検証や二次分析に利用できます。
-- **オフライン証明書チェーン・ハードウェア鍵検証**：Google 公式ハードウェアルート証明書（2016–2026、ポスト量子ルート含む）と 1,828 件の公式失効リストのオフラインスナップショットを内蔵。公式 SOTER SDK で生体認証ハードウェア鍵を検証し、起動状態を「純正グリーン／自己署名イエロー／偽装グリーン／強制オレンジ」等に分類します。
-- **Material 3 Expressive クライアント**：カードは初期折り畳み、展開で完全フォレンジック表示。システム追従の英中バイリンガル UI、3 段階テーマとダイナミックカラー、構造化 `.md` レポートのワンタップ出力に対応。
+> [!IMPORTANT]
+> **免責事項・クレジット**：本プロジェクトのソースコード、アーキテクチャ設計およびドキュメントはすべて **Gemini Neon** によって生成されたものであり、Android セキュリティ機構・システム整合性検証原理・マルチベンダー互換性の研究および学習目的のみを意図しています。正式・商用・本番環境向けの検知能力を代表するものではなく、いかなる端末や実行環境の安全性も保証しません。本番リスク制御・コンプライアンス認証・法令や規約に反する用途での利用は行わないでください。
 
 ---
 
-## 1. アーキテクチャとゼロ汚染 6 フェーズパイプライン
+## 主な設計指標（`v2.6.0`）
+
+| 項目 | 仕様・ベースライン |
+| :--- | :--- |
+| **サンドボックス境界** | 通常の非特権アプリサンドボックス（特殊権限なし、`Seccomp=2`）で全 53 項目を 100% オフライン実行。ネットワーク権限は設定画面の手動更新確認のみ使用（HTTPS 限定・GitHub ドメイン限定・64KB 上限）。 |
+| **ネイティブ基盤** | ゼロ STL C++20（`-DANDROID_STL=none -fno-exceptions -fno-rtti -fno-use-cxa-atexit`）+ RAII プリミティブ + ARM64 / ARM32 / x86_64 最小システムコール抽象層。64 ビット 16KB ページ整列対応、ゼロ `libc++` / `__cxa_atexit` 自汚染。 |
+| **決定論的不変量** | 全 53 項目が AOSP・Linux カーネルのソース検証済み不変量と自己校正チャネルに基づき、中立的な名称・結論サマリー・主要エビデンス・全 `rawEvidence` を出力。 |
+| **鍵・生体認証検証** | Google 公式ハードウェアルート証明書（2016–2026、ポスト量子ルート含む）と **1,828** 件の公式オフライン失効リストを内蔵。公式 SOTER SDK（BSD-3-Clause）を統合し、6 種の起動状態分類とオフライン RKP 降格に対応。 |
+| **クライアントと品質検証** | Material 3 Expressive（折り畳みカード・英中バイリンガル・3 段階テーマ・ダイナミックカラー・`.md` / JSON 出力）。JVM 単体テスト 33 件、ネイティブ 2 アーキテクチャ（`x86_64` / `arm64-v8a`）単体テスト 95 件、Release Lint エラー 0 件を検証済み。 |
+
+---
+
+## 1. マルチ言語コアアーキテクチャと 6 フェーズパイプライン
+
+### 1.1 マルチ言語の責務境界
+
+| 層 | 技術スタック | 責務とメモリ安全方針 |
+| :--- | :--- | :--- |
+| **低レベルシステムコール層** | ARM64 / ARM32 / x86_64 最小アセンブリ（`hb_arch_syscall.hpp`、`hb_syscall_arm32.S`） | 直接システムコール、`fork` 後の非同期シグナル安全呼び出し、アーキテクチャ固有命令の保護と非対応 ABI での安全降格を提供。 |
+| **ネイティブプローブ核** | ゼロ STL C++20（`native-core/src/*.cpp`、`hb_raii.hpp`） | `ScopedFd` / `ScopedMmap` / `OwnedBuf` / `SafeJsonWriter` / `ScopedAIBinder` / `ScopedAParcel` / `CheckedSpan` によりヌル参照とリークを防ぎつつ、`libc++` 非リンクで自汚染を回避。 |
+| **Android オーケストレーション・UI** | Kotlin + Jetpack Compose MD3E（`app/src/main/java/...`） | `NativeProbeGateway` と `ProbePipelinePlanner` でネイティブ橋渡しと実行計画を疎結合化し、クロスサブドメイン指定・鍵証明 / SOTER 検証・構造化 `.md` 出力を担う。 |
+
+### 1.2 ゼロ汚染 6 フェーズパイプライン
 
 検査を無秩序に実行すると互いに干渉します（早期の `fork()` はメモリページ状態を変え、早期のライブラリ読込はリンカ状態を変え、ハードウェア鍵操作の同時実行はスロットを追い出し合います）。そのため `v2.6.0` は副作用の大きさに応じて全検査を 6 フェーズに並べます。最初の 2 フェーズで読み取り専用の「現場凍結」を行い、以降のフェーズで副作用のある検査を段階的に実行し、プロセス状態を変える操作は使い捨て子プロセスまたは独立プロセスで実行します。
 
@@ -55,9 +69,18 @@ flowchart TD
 
 ## 2. 4 大技術領域と 53 プローブ一覧
 
-> 各検査の詳細な原理・ソース根拠・フォールバック境界は [docs/ARCHITECTURE_AND_PROBES.ja.md](docs/ARCHITECTURE_AND_PROBES.ja.md) を参照してください。下表の「検査項目」はアプリ内のカード名称・表示 ID と一致します。
+> [!TIP]
+> 各検査の詳細な原理・AOSP / Linux カーネルソース根拠・フォールバック境界は [docs/ARCHITECTURE_AND_PROBES.ja.md](docs/ARCHITECTURE_AND_PROBES.ja.md) を参照してください。下の各領域を展開するとアプリ内の 53 項目を確認できます。
 
-### 領域 A：ハードウェア証明と鍵チェーン（14 項目）
+| 技術領域 | 件数 | 主な検証範囲 | 実行フェーズ |
+| :--- | :---: | :--- | :---: |
+| **領域 A · ハードウェア証明と鍵チェーン** | **14** | 証明書チェーン・公式ルート、DER / CBOR 解析、RKP と 1,828 件のオフライン CRL、KeyMint / StrongBox 境界、ネイティブ Keystore2 Binder、SOTER 生体認証鍵 | P2 · P3 · P4 · P5 |
+| **領域 B · ランタイム・プロセスメモリ・サービス** | **22** | コア ELF ダーティページ / RELRO / BTI / コード段と 2,048 ライブラリ GOT 監査、Bionic `atexit`、CFI シャドウ、二層 `rt_sigaction`、SELinux ポリシー監査、クロスサービス・インストールセッション検証 | P0 · P2 · P3 · P4 · P5 |
+| **領域 C · マウントトポロジとファイルシステム** | **9** | RO メタデータとディレクトリ構造、8 KiB ストリーミング RO マップ検証、クロスマウント名前変更境界、マウントトポロジと伝播グループフィルタ、FD・`inotify` 実体整合性 | P0 · P1 · P3 |
+| **領域 D · カーネル基盤とセキュリティポリシー** | **8** | 隔離 Zygote SELinux ステータスページ、3 プロセス視野差分、プロパティ共有メモリ領域、プロセス入口と vDSO / CPU ID、システムコール ABI ガードページ・ポリシー時刻断層 | P0 · P3 · P4 · P5 |
+
+<details>
+<summary><strong>領域 A：ハードウェア証明と鍵チェーン（14 項目）</strong></summary>
 
 | 番号 | 検査項目（表示 ID） | フェーズ | 検査原理 |
 | :--- | :--- | :---: | :--- |
@@ -76,7 +99,10 @@ flowchart TD
 | **A10** | 鍵特性閉ループ・ラップ鍵インポート差分（`att_char_wrap_diff`） | P4 | 証明書の宣言と鍵ストア内部のハードウェア特性記録を照合し、ラップ鍵インポートや単回使用の差分挙動で証明チェーン改ざんを検出します。 |
 | **A11** | 生体認証ハードウェア鍵プロトコル・境界検証（`biometric_key_protocol`） | P5 | 公式 SOTER SDK を統合し、生体認証ハードウェア鍵の署名ルート、未認証署名の拒否、パラメータ境界、デバイス ID 整合性、TA 生存状態を検証。ベンダー差を許容しつつ、C3 / C5 / D2 / B16 と連携して「サービスを隠蔽し非対応を装う」状態を検出します。 |
 
-### 領域 B：ランタイム・プロセスメモリ・システムサービス（22 項目）
+</details>
+
+<details>
+<summary><strong>領域 B：ランタイム・プロセスメモリ・システムサービス（22 項目）</strong></summary>
 
 | 番号 | 検査項目（表示 ID） | フェーズ | 検査原理 |
 | :--- | :--- | :---: | :--- |
@@ -85,7 +111,7 @@ flowchart TD
 | **B3** | プロセス終了コールバック表ポインタ正当性・再圧縮代数（`bionic_atexit_audit`） | P0 | 終了コールバック表を走査し、全コールバックが登録済みシステムライブラリのコードを指すこと、表の再圧縮規則が成り立つことを確認します。 |
 | **B4** | メモリマップ・リンカ閉ループと隠蔽イメージ監査（`vma_linker_closure`） | P0 | メモリマップとリンカの読込済リストを突き合わせ、未登録の実行ページ、ヘッダ消去 ELF、偽装 JIT キャッシュ、ロックされたトランポリンページを検出します。 |
 | **B5** | コア共有ライブラリのコードセグメント ディスク・メモリ整合性（`core_elf_text_audit`） | P0 | コアライブラリのメモリ上のコード（最大 32MB）をディスクファイルとバイト単位で比較します。 |
-| **B5** | 全シンボルジャンプテーブル・GOT 帰属監査（`full_elf_got_audit`） | P0 | 最大 256 個の読込済ライブラリの関数ジャンプテーブルを監査し、全て正当な関数入口を指すことを確認します。 |
+| **B5** | 全シンボルジャンプテーブル・GOT 帰属監査（`full_elf_got_audit`） | P0 | 最大 2,048 個の読込済ライブラリの `DT_REL` / `DT_RELA` 関数ジャンプテーブルをチャンク安全コピーで監査し、全て正当な関数入口を指すことを確認します。 |
 | **B5** | プロセス FD・匿名メモリファイル・ソケット環境（`proc_fd_memfd_env`） | P0 | 異常に封印された匿名メモリファイル、特権ピアに接続されたソケット、スレッド状態を確認します（ヒューリスティック）。 |
 | **B6** | ユーザープロセス優先度システムコール双方向整合性（`user_prio_consistency`） | P3 | ユーザー単位の優先度取得／設定結果を比較し、自発的コンテキストスイッチ 1:1 ロックステップでユーザー空間通知によるシステムコール横取りを検出します。 |
 | **B6** | 稼働中システムアンカー UID 優先度照会（`live_anchor_prio`） | P3 | 必ず稼働しているシステムコンポーネントの UID の優先度を照会し、選択的に隠蔽されていないことを確認します。 |
@@ -97,18 +123,21 @@ flowchart TD
 | **B9** | グローバル SELinux ポリシー型・越権ルール監査（`sepolicy_neverallow_audit`） | P5 | 隔離 Zygote からカーネルポリシーを照会し、非純正の注入ポリシー型と Android 互換性要件（CTS neverallow）違反ルールを検出します。 |
 | **B10** | 制御フロー整合性シャドウページ残影ゼロ検証（`cfi_shadow_integrity`） | P0 | 常駐 CFI シャドウページを走査し、どの読込済ライブラリとも一致しない恒久的な残影を検出します。注入コードが自己アンロードしても残ります。 |
 | **B11** | コンパイラデーモン抽象ソケット・コンパイルパラメータ異常（`dex2oat_socket_audit`） | P3 | コンパイラファイルのメタデータから導出される異常な抽象ソケットとコンパイルパラメータの格下げを探査します。メタデータ読取が禁止されている場合は「利用不可」に降格します。 |
-| **B12** | シグナルハンドラ帰属・代替シグナルスタック閉ループ（`sigaction_ownership`） | P0 | 致命シグナルのハンドラと代替スタックを読み取り専用で照会し、全て登録済みシステムライブラリのコード内にあることを確認します。 |
+| **B12** | シグナルハンドラ帰属・代替シグナルスタック閉ループ（`sigaction_ownership`） | P0 | 致命シグナルに対しユーザー空間とカーネル生 `rt_sigaction` の二層読み取り専用監査を行い、ハンドラと代替スタックが全て登録済みシステムライブラリ内にあることを確認します。 |
 | **B13** | 隔離視点のプロファイル鏡像・稼働プロセス整合性（`isolated_profile_cgroup`） | P5 | 隔離プロセスからアプリのプロファイル／データディレクトリ、稼働プロセスグループと優先度照会を比較し、アプリ単位の選択的隠蔽を検出します（アンインストール残骸では誤検知しません）。 |
 | **B14** | ユーザー優先度照会の閾値越え応答ステップ異常（`prio_threshold_step`） | P4 | 存在しない UID に対し 10000 境界の両側で対称な計時サンプリングを行い、選択的ルールによる応答ステップを検出します（ヒューリスティック、1.5 秒タイムアウト保護付き）。 |
 | **B15** | プロセス初期 I/O 会計・チャネル自己検査（`early_io_accounting`） | P5 | 名前長が等しい通常プロセスと隔離プロセスの起動直後のカーネル I/O 計数を比較し、追加のバイナリ短書込ハンドシェイクを検出します（ヒューリスティック、ベンダーログ雑音を除外）。 |
 | **B16** | インストールセッション存在性・サイドロード記録閉ループ監査（`pkg_installer_oracle`） | P5 | 権限不要の増分インストール検証ショートサーキット（3 点自己校正＋近傍再確認、ポップアップなし）とベンダー読み取り専用サイドロード記録を併用し、高リスク管理パッケージ検出と A11 反隠蔽連携を行います。 |
 
-### 領域 C：マウントトポロジとファイルシステム（9 項目）
+</details>
+
+<details>
+<summary><strong>領域 C：マウントトポロジとファイルシステム（9 項目）</strong></summary>
 
 | 番号 | 検査項目（表示 ID） | フェーズ | 検査原理 |
 | :--- | :--- | :---: | :--- |
 | **C1** | RO パーティションのメタデータ属性・合成ノード異常（`vfs_ro_metadata`） | P1 | RO パーティションのファイルはファイルシステム純正の属性フラグ・不変ビット・正当な inode 範囲を保持すべきです。属性が自己矛盾する仮想ディレクトリも検出します。 |
-| **C2** | 隔離子プロセスの RO マッピング・書込権限異常（`vfs_ro_mmap_w_ok`） | P3 | 使い捨て子プロセスで RO ファイルの書込権限エラーとマッピング後のデバイス／inode 情報の整合性を確認し、書込可能領域へのリダイレクトを検出します。 |
+| **C2** | 隔離子プロセスの RO マッピング・書込権限異常（`vfs_ro_mmap_w_ok`） | P3 | 使い捨て子プロセスで `/proc/self/maps` を 8 KiB ストリーミング解析し、RO ファイルの書込権限エラーとマッピング後のデバイス／inode 整合性を確認して書込可能領域へのリダイレクトを検出します。 |
 | **C3** | RO ディレクトリの物理レイアウト・実パス異常（`vfs_ro_dirent`） | P1 | RO ディレクトリのオフセット・辞書順・リンク数・「ディレクトリバイト台帳」を検証し、フィルタで隠されたエントリを検出します。サイズやリンク数が偽装されていても発見できます。 |
 | **C4** | クロスマウント名前変更境界・一時スケルトンディレクトリ異常（`vfs_rename_boundary`） | P3 | クロスマウント名前変更のエラーコード差を利用して、隠しサブマウントと一時スケルトンディレクトリを検出します。 |
 | **C5** | マウントトポロジ・マウント ID 欠番・オーバーレイ異常（`vfs_mount_topology`） | P1 | マウント表ビューの整合性、孤立した親マウント、後発マウント、非ベンダーオーバーレイを監査（ベンダー正規 RO オーバーレイのホワイトリスト内蔵）しつつ、伝播グループ連続性でフィルタしたマウント ID 欠番テレメトリを記録（強制停止直後のカーネル ID プール断片化による誤検知を排除）。 |
@@ -117,7 +146,10 @@ flowchart TD
 | **C8** | RO ディレクトリ位置決めの冪等性・カーソル列異常（`vfs_dir_lseek`） | P1 | 純正 RO ディレクトリの末尾シークは再現可能で、カーソルは物理オフセットです。仮想ディレクトリビューは増分カーソル列を露呈します。 |
 | **C9** | ファイルイベント監視の実デバイス番号・ハンドル異常（`vfs_inotify_fdinfo`） | P3 | ファイル監視ハンドルは実際のデバイス番号と inode を露呈します。通常の照会結果と食い違えばリダイレクトの存在を意味します。 |
 
-### 領域 D：カーネル基盤とセキュリティポリシー（8 項目）
+</details>
+
+<details>
+<summary><strong>領域 D：カーネル基盤とセキュリティポリシー（8 項目）</strong></summary>
 
 | 番号 | 検査項目（表示 ID） | フェーズ | 検査原理 |
 | :--- | :--- | :---: | :--- |
@@ -127,8 +159,10 @@ flowchart TD
 | **D3** | システムプロパティ共有メモリ領域・RO プロパティ改ざん（`prop_area_integrity`） | P0 | プロパティ共有メモリのドメイン分割、RO プロパティの書込回数、削除後の墓標、物理割当順を監査します。 |
 | **D4** | プロセス入口アンカー・カーネルバージョン・チップ ID 整合性（`kernel_entry_anchor`） | P4 | プロセス入口アドレスの 3 つの取得元、vDSO 内のカーネルバージョン、CPU ハードウェア ID を照合します。 |
 | **D1A** | カーネルシステムコール ABI 優先順位・ガードページ検証（`kernel_abi_guard`） | P4 | 使い捨て子プロセスでガードページを用い、システムコールの引数検証順序が純正カーネルと一致するかを確認します。 |
-| **D5** | 負長 truncate システムコール境界挙動異常（`abi_truncate_boundary`） | P4 | 純正カーネルは負長の truncate 要求を即座に失敗させます。追加のメモリアクセス特徴が現れればシステムコールの横取りを意味します。 |
+| **D5** | 負長 truncate システムコール境界挙動異常（`abi_truncate_boundary`） | P4 | ARM64 上で負長 truncate 要求に対する純正カーネルの即時失敗とメモリアクセス境界を検証します。非 ARM64 ABI では安全に「利用不可」へ降格します。 |
 | **D6** | ポリシーノード時刻断層・サービスソフトリブート世代（`policy_timestamp_chronometer`） | P0 | ポリシーノードの更新時刻と起動時刻の断層、およびコアサービスのソフトリブート世代カウンタを検出します。 |
+
+</details>
 
 ---
 
@@ -152,16 +186,46 @@ flowchart TD
 
 ---
 
-## 5. ビルド方法（Windows PowerShell）
+## 5. ビルド・テスト・検証ガイド（Windows PowerShell）
 
 ```powershell
+# 全 Kotlin JVM 単体テストを実行（33 件）
+.\gradlew.bat :app:testDebugUnitTest
+
+# Release Lint 静的解析を実行（エラー 0 件ゲート）
+.\gradlew.bat :app:lintRelease
+
 # Debug APK（ローカル署名ファイル不要）
 .\gradlew.bat :app:assembleDebug
 
 # Release APK（先に keystore.properties.example を keystore.properties にコピーして設定）
 .\gradlew.bat :app:assembleRelease
+```
 
-# ADB から単項目または全項目スキャンを実行（結果はアプリ専用領域の latest_report.json / latest_report.md に出力）
+### スタンドアロン CLI・ネイティブ単体テスト（`hb_cli` / `hb_unit_tests`）
+
+CMake で `-DHB_BUILD_NATIVE_TOOLS=ON` を指定します（`-DANDROID_STL=none` 必須、`ANDROID_ABI` は `arm64-v8a` / `armeabi-v7a` / `x86_64` を選択可能）：
+
+```powershell
+$sdk   = "$env:LOCALAPPDATA\Android\Sdk"
+$cmake = "$sdk\cmake\3.31.6\bin\cmake.exe"
+$ninja = "$sdk\cmake\3.31.6\bin\ninja.exe"
+$ndk   = "$sdk\ndk\27.3.13750724"
+
+& $cmake -S ".\app\src\main\cpp" -B ".\build-cli\arm64-v8a" -G Ninja `
+  -DCMAKE_MAKE_PROGRAM="$ninja" `
+  -DCMAKE_TOOLCHAIN_FILE="$ndk\build\cmake\android.toolchain.cmake" `
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 `
+  -DANDROID_STL=none -DHB_BUILD_NATIVE_TOOLS=ON
+
+& $cmake --build ".\build-cli\arm64-v8a" --target hb_cli hb_unit_tests
+```
+
+> [!NOTE]
+> `v2.6.0` より、外部 Intent からの自動スキャン出力（`auto_run`）は **Debug ビルド限定**（`BuildConfig.DEBUG`）となり、Release ビルドでは無効化されています。
+
+```powershell
+# Debug ビルドで ADB から単項目または全項目スキャンを実行（latest_report.json / latest_report.md に出力）
 adb shell "am start -n com.scdetector.app/.MainActivity --ez auto_run true --es probe A9,D6 --ez raw true"
 adb shell "am start -n com.scdetector.app/.MainActivity --ez auto_run true"
 ```

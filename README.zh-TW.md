@@ -1,13 +1,13 @@
 <div align="center">
 
-# 🍯 Honeypot Detector (`v2.5.1`)
+# 🍯 Honeypot Detector (`v2.6.0`)
 
 **面向 Android 13–18 無 Root 沙盒的確定性蜜罐探針與系統完整性研究框架**
 
 [简体中文](README.md) · [English](README.en.md) · **繁體中文** · [日本語](README.ja.md)
 
 [![Android](https://img.shields.io/badge/Android-13%E2%80%9318%20(API%2033%E2%80%9338)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://source.android.com/)
-[![Architecture](https://img.shields.io/badge/Arch-ARM64--v8a-0091BD?style=flat-square)](https://developer.android.com/ndk/guides/abis)
+[![Architecture](https://img.shields.io/badge/Arch-ARM64%20%C2%B7%20ARM32%20%C2%B7%20x86__64-0091BD?style=flat-square)](https://developer.android.com/ndk/guides/abis)
 [![Page Size](https://img.shields.io/badge/Page%20Size-4KB%20%2F%2016KB%20Aligned-6750A4?style=flat-square)](https://developer.android.com/guide/practices/page-sizes)
 [![Sandbox](https://img.shields.io/badge/Sandbox-Non--Root%20%C2%B7%20Seccomp%3D2-0B57D0?style=flat-square)](#一整體架構與零污染流水線)
 [![UI](https://img.shields.io/badge/UI-Material%203%20Expressive%20%C2%B7%20EN%2FZH%20%C2%B7%20DayNight-D97706?style=flat-square)](#三用戶端體驗與結構化分析報告)
@@ -30,14 +30,14 @@
 - **零特權沙盒邊界**：只執行於一般應用沙盒（無 Root、無特殊權限），全部 53 項檢測離線完成；網路權限僅用於設定頁手動檢查更新（強制 HTTPS、僅允許 GitHub 網域、64KB 上限）。相容 Android 13–18、4KB / 16KB 頁大小與 ARMv8–v9。
 - **確定性「蜜罐」不變量**：不依賴粗放黑名單或高雜訊全域計時；每項檢測皆以原生系統中「不可能出現」的矛盾點與經自校準的確定性通道設計。53 項檢測標題全部採用中性異常描述（如「掛載拓撲、掛載間隙與疊加掛載異常」），不綁定任何特定工具名稱。
 - **完整取證，結論可追溯**：每項檢測都輸出結論摘要、核心證據串與全部原始採樣欄位（`rawEvidence`），便於複核與二次分析。
-- **離線證書鏈與硬體金鑰校驗**：內建 Google 官方硬體根證書（2016–2026，含後量子根）與 1,822 筆官方吊銷紀錄離線快照；整合官方 SOTER SDK 校驗生物認證硬體金鑰；將啟動狀態細分為「原生綠／偽裝綠／強制橙」等 6 種。
+- **離線證書鏈與硬體金鑰校驗**：內建 Google 官方硬體根證書（2016–2026，含後量子根）與 1,828 筆官方吊銷紀錄離線快照；整合官方 SOTER SDK 校驗生物認證硬體金鑰；將啟動狀態細分為「原生綠／自簽黃／偽裝綠／強制橙」等狀態並安全降級離線純 RKP。
 - **現代 Material 3 Expressive 用戶端**：卡片預設摺疊、展開即見完整取證；跟隨系統中英雙語、三檔深淺色與動態取色；一鍵匯出結構化 `.md` 分析報告。
 
 ---
 
 ## 一、整體架構與零污染流水線
 
-多項檢測若隨意混跑會互相干擾（例如提前 `fork()` 會改變記憶體頁狀態、提前載入函式庫會改變連結器狀態、並發佔用硬體金鑰槽位會互相驅逐）。因此 `v2.5.1` 依副作用大小將全部檢測排成 6 個階段：前兩階段先「凍結現場」唯讀採樣，後續階段再逐步執行有副作用的檢測，並把會改變行程狀態的操作放進一次性子行程或獨立行程中完成。
+多項檢測若隨意混跑會互相干擾（例如提前 `fork()` 會改變記憶體頁狀態、提前載入函式庫會改變連結器狀態、並發佔用硬體金鑰槽位會互相驅逐）。因此 `v2.6.0` 依副作用大小將全部檢測排成 6 個階段：前兩階段先「凍結現場」唯讀採樣，後續階段再逐步執行有副作用的檢測，並把會改變行程狀態的操作放進一次性子行程或獨立行程中完成。
 
 ```mermaid
 flowchart TD

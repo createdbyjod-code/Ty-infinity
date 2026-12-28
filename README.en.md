@@ -1,13 +1,13 @@
 <div align="center">
 
-# 🍯 Honeypot Detector (`v2.5.1`)
+# 🍯 Honeypot Detector (`v2.6.0`)
 
 **Deterministic Honeypot Probe & System Integrity Research Framework for Non-Root Android 13–18 Sandboxes**
 
 [简体中文](README.md) · **English** · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md)
 
 [![Android](https://img.shields.io/badge/Android-13%E2%80%9318%20(API%2033%E2%80%9338)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://source.android.com/)
-[![Architecture](https://img.shields.io/badge/Arch-ARM64--v8a-0091BD?style=flat-square)](https://developer.android.com/ndk/guides/abis)
+[![Architecture](https://img.shields.io/badge/Arch-ARM64%20%C2%B7%20ARM32%20%C2%B7%20x86__64-0091BD?style=flat-square)](https://developer.android.com/ndk/guides/abis)
 [![Page Size](https://img.shields.io/badge/Page%20Size-4KB%20%2F%2016KB%20Aligned-6750A4?style=flat-square)](https://developer.android.com/guide/practices/page-sizes)
 [![Sandbox](https://img.shields.io/badge/Sandbox-Non--Root%20%C2%B7%20Seccomp%3D2-0B57D0?style=flat-square)](#1-architecture--zero-pollution-6-phase-pipeline)
 [![UI](https://img.shields.io/badge/UI-Material%203%20Expressive%20%C2%B7%20EN%2FZH%20%C2%B7%20DayNight-D97706?style=flat-square)](#3-client-experience--structured-markdown-reports)
@@ -30,14 +30,14 @@
 - **Zero-privilege sandbox**: Runs inside a standard app sandbox (no root, no special permissions); all 53 checks run fully offline. The network permission is used only when you manually tap *Check Updates* in Settings (HTTPS only, GitHub hosts only, 64KB cap). Supports Android 13–18, 4KB / 16KB page sizes, and ARMv8–v9.
 - **Deterministic "honeypot" invariants**: No broad blacklists or noisy global timing; every check relies on contradictions that should never occur in a stock system or self-calibrated deterministic channels. All 53 check titles use neutral anomaly descriptions (e.g. "Mount Topology, Mount-ID Gaps & Overlay Audit") rather than naming any specific tool.
 - **Full forensics, traceable verdicts**: Every check outputs a summary, a core evidence string, and all raw sampled fields (`rawEvidence`) for review and further analysis.
-- **Offline certificate chain & hardware key verification**: Bundles Google official hardware attestation roots (2016–2026, including the post-quantum root) and an offline snapshot of 1,822 official revocation entries; integrates the official SOTER SDK for biometric hardware keys; classifies boot state into 6 categories (native green, spoofed green, forced orange, etc.).
+- **Offline certificate chain & hardware key verification**: Bundles Google official hardware attestation roots (2016–2026, including the post-quantum root) and an offline snapshot of 1,828 official revocation entries; integrates the official SOTER SDK for biometric hardware keys; classifies boot state across native green, self-signed yellow, spoofed green, forced orange, and handles offline RKP degradation cleanly.
 - **Modern Material 3 Expressive client**: Collapsed cards that expand to full forensics, system-following EN/ZH UI, three theme modes with dynamic color, and one-tap structured `.md` report export.
 
 ---
 
 ## 1. Architecture & Zero-Pollution 6-Phase Pipeline
 
-Running checks in arbitrary order makes them interfere with each other (an early `fork()` changes memory page state, an early library load changes linker state, and concurrent hardware key operations evict each other's slots). `v2.5.1` therefore orders all checks into 6 phases by side-effect level: the first two phases "freeze the scene" with read-only sampling, later phases run checks with side effects, and anything that alters process state runs in a disposable child process or a separate process.
+Running checks in arbitrary order makes them interfere with each other (an early `fork()` changes memory page state, an early library load changes linker state, and concurrent hardware key operations evict each other's slots). `v2.6.0` therefore orders all checks into 6 phases by side-effect level: the first two phases "freeze the scene" with read-only sampling, later phases run checks with side effects, and anything that alters process state runs in a disposable child process or a separate process.
 
 ```mermaid
 flowchart TD

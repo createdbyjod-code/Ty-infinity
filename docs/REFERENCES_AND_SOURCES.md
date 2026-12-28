@@ -49,7 +49,7 @@
 - **`vvb2060/KeyAttestation` 与 `eltavine/Duck-Detector-Refactoring` 公开仓库与 Issue 记录**：
   - 借鉴了小米设备偶发 `-74 (ATTESTATION_KEYS_NOT_PROVISIONED)`、国行天玑未预置 RKP StrongBox、联发科 KeyMint 3.0 `K_attest` X.509 模板特异行为、三星 Knox / 无 GMS 华为设备根证书差异、RKP `ProvisioningInfo (OID .30)` 判 StrongBox（避免强制 Subject 字样误报）以及 Google 旧根 `f92009e853b6b045` 过期豁免等真实量产机经验。
 - **Google 官方 Key Attestation 吊销列表（`https://android.googleapis.com/attestation/status`）与 API 36 `KeyStoreManager` 规范**：
-  - 在 `app/src/main/assets/attestation_status_snapshot.json` 内置公开离线 CRL 快照（1,822 条吊销序列号），并依据 Android 16/17 公开规范集成 `getSupplementaryAttestationInfo(MODULE_HASH)` 校验。
+  - 在 `app/src/main/assets/attestation_status_snapshot.json` 内置公开离线 CRL 快照（1,828 条吊销序列号，同步自 2026-12 官方接口），并依据 Android 16/17 公开规范集成 `getSupplementaryAttestationInfo(MODULE_HASH)` 校验。
 - **社区贡献与 Issue 提案致谢**：
   - 感谢 **[@QiuVQ67](https://github.com/QiuVQ67)** 在 [Issue #2](https://github.com/mingzun09/Honeypot-Detector/issues/2) 中提出并详尽分析的 Oplus/ColorOS `Settings.Secure.debug_package` 零权限侧载包名记录通道，该通道已于 `v2.5.0` 集成至 `[B16]` 双通道包可见性与侧载审计探针。
 

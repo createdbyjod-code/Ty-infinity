@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -229,6 +230,7 @@ private fun HoneypotApp(
     externalTab: String,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -269,14 +271,14 @@ private fun HoneypotApp(
 
     fun openUrl(url: String) {
         if (!url.startsWith("https://", ignoreCase = true)) {
-            copyText("URL", url, context.getString(R.string.toast_no_browser_copied))
+            copyText("URL", url, resources.getString(R.string.toast_no_browser_copied))
             return
         }
         runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             context.startActivity(intent)
         }.onFailure {
-            copyText("URL", url, context.getString(R.string.toast_no_browser_copied))
+            copyText("URL", url, resources.getString(R.string.toast_no_browser_copied))
         }
     }
 
@@ -286,7 +288,7 @@ private fun HoneypotApp(
             copyText(
                 "HoneypotMarkdownReport",
                 md,
-                context.getString(R.string.toast_copied_md_fmt, md.toByteArray(Charsets.UTF_8).size),
+                resources.getString(R.string.toast_copied_md_fmt, md.toByteArray(Charsets.UTF_8).size),
             )
         }
     }
@@ -302,16 +304,16 @@ private fun HoneypotApp(
                 )
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/markdown"
-                    putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.share_subject_fmt, Build.MODEL))
+                    putExtra(Intent.EXTRA_SUBJECT, resources.getString(R.string.share_subject_fmt, Build.MODEL))
                     putExtra(Intent.EXTRA_STREAM, uri)
                     clipData = ClipData.newRawUri(outFile.name, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                context.startActivity(Intent.createChooser(intent, context.getString(R.string.share_chooser_title)))
+                context.startActivity(Intent.createChooser(intent, resources.getString(R.string.share_chooser_title)))
             }.onFailure { err ->
                 Toast.makeText(
                     context,
-                    context.getString(R.string.toast_share_md_failed_fmt, err.message ?: err.javaClass.simpleName),
+                    resources.getString(R.string.toast_share_md_failed_fmt, err.message ?: err.javaClass.simpleName),
                     Toast.LENGTH_SHORT,
                 ).show()
             }
@@ -420,7 +422,7 @@ private fun HoneypotApp(
                             } else {
                                 R.string.toast_theme_switched_light
                             }
-                            Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, resources.getString(msgRes), Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.padding(end = 4.dp),
                     ) {
@@ -565,7 +567,7 @@ private fun HoneypotApp(
                                 copyText(
                                     "AttestationTelemetry",
                                     text,
-                                    context.getString(R.string.toast_copied_telemetry),
+                                    resources.getString(R.string.toast_copied_telemetry),
                                 )
                             },
                         )
@@ -640,7 +642,7 @@ private fun HoneypotApp(
                                     copyText(
                                         "HoneypotEvidence",
                                         ev,
-                                        context.getString(R.string.toast_copied_evidence_fmt, finding.id),
+                                        resources.getString(R.string.toast_copied_evidence_fmt, finding.id),
                                     )
                                 },
                             )

@@ -1,4 +1,4 @@
-# Honeypot Detector v2.5 架构设计、蜜罐探针原理与兼容性详解
+# Honeypot Detector v2.6 架构设计、蜜罐探针原理与兼容性详解
 
 **简体中文** · [English](ARCHITECTURE_AND_PROBES.en.md) · [繁體中文](ARCHITECTURE_AND_PROBES.zh-TW.md) · [日本語](ARCHITECTURE_AND_PROBES.ja.md)
 
@@ -17,7 +17,7 @@
 3. 对自身 UID 调用 `setpriority(PRIO_USER, my_uid, +10)` 会永久降低本进程调度优先级（改传 `-20` 可在 `find_user()` 之后因权限不足返回 `-EACCES`，达到零副作用的等效观测）；
 4. 并发 `Signature.initSign()` 的硬件槽位压测若先于常规密钥证明运行，会触发安全芯片 LRU 驱逐，干扰正常密钥操作。
 
-因此 `v2.5.1` 在 [hb_engine.c](../native-core/src/hb_engine.c)、[hb_snapshot.c](../native-core/src/hb_snapshot.c) 与 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中强制实施以下拓扑序：Phase 0–1 先冻结现场，再由 `HoneypotViewModel` 并发扇出独立的 Binder / 隔离进程引擎，兼顾零自污染与 50%–70% 提速。
+因此 `v2.6.0` 在零 STL C++20 原生引擎 [hb_engine.cpp](../native-core/src/hb_engine.cpp)、[hb_snapshot.cpp](../native-core/src/hb_snapshot.cpp)、跨架构系统调用层 [hb_arch_syscall.hpp](../native-core/src/hb_arch_syscall.hpp) 与 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中强制实施以下拓扑序（兼容 `arm64-v8a` / `armeabi-v7a` / `x86_64`，零 `libc++`/`__cxa_atexit` 自污染）：Phase 0–1 先冻结现场，再由 `HoneypotViewModel` 并发扇出独立的 Binder / 隔离进程引擎，兼顾零自污染与 50%–70% 提速。
 
 | 阶段 | 模式 | 执行内容与隔离机制 | 消费的检测项 |
 | :--- | :--- | :--- | :--- |
@@ -53,9 +53,9 @@
 - **`A4` 原生密钥库 AIDL 元数据与句柄单例（`att_binder_aidl`）**
   - 通过 `dlsym` 解析 `libbinder_ndk.so`，为 `IKeystoreService` / `IKeystoreSecurityLevel` 定义并关联 `AIBinder_Class`，向服务与 TEE / StrongBox 句柄发送 Stable AIDL 元事务 `getInterfaceVersion (0x00ffffff)` 与 `getInterfaceHash (0x00fffffe)`，确认三者版本与哈希同源，且连续两次 `getSecurityLevel(TEE)` 返回同一单例句柄。
 - **`A5` 强安全芯片算法禁区与硬件约束（`att_strongbox_limits`）**
-  - 在 `A6` 之后请求 StrongBox 规范禁止的算法（RSA-4096 / X25519 必须拒绝，EC P-384 作为启发式），并观察 8 路并发 `Signature.initSign()` 的硬件 LRU 驱逐现象，`finally` 中全部释放。
+  - 在 `A6` 之后请求 StrongBox 规范禁止的算法（RSA-4096 / X25519 必须拒绝，EC P-384 作为启发式校验），全部临时密钥别名在 `finally` 中清理释放。
 - **`A6` 密钥证明协议边界与单次使用约束（`att_keymint_bounds`）**
-  - 测试 `0B` / `128B` / `129B` 挑战值精确边界（KeyMint ≥ 100 门控）、`setMaxUsageCount(1)` 硬件防复用、`X25519`（`PURPOSE_AGREE_KEY` 不得置 `digitalSignature`）、`Ed25519` 与 `ORIGIN_IMPORTED` 导入边界。
+  - 测试 `0B` / `128B` / `129B` 挑战值精确边界（KeyMint ≥ 100 门控）、`setMaxUsageCount(1)` 硬件防复用、`X25519`（`PURPOSE_AGREE_KEY` 不得置 `digitalSignature`）与 `ORIGIN_IMPORTED` 导入边界。
 - **`A7` 信任根摘要与同源安全补丁一致性（`att_rot_vbmeta`）**
   - 只在同一分区内核对 `osPatchLevel` / `bootPatchLevel` / `vendorPatchLevel`（绝不跨分区互比，规避厂商分区 1–6 个月的合法滞后），并比对信任根中的启动密钥 / 摘要与 `ro.boot.*` 属性的双向一致性、`vbk == vbh` 碰撞与熵值。
   - **时间因果律**：证书补丁级别超前 `max(ro.build.date.utc, ro.vendor.build.date.utc)` 超过 90 天时判为 Tier 2（属性与证书联手伪造「未来补丁」）。
@@ -64,7 +64,7 @@
   - 首次运行生成持久密钥 `hb_sentinel_v2` 并记录证书链 SHA-256，后续每次会话比对并实时验签，检测既有硬件密钥证书链被静默替换。
 - **`A8` 远程配置、证书吊销与启动态判别（`att_rkp_crl_egreen`）**
   - 零依赖 RFC 8949 CBOR 解码器解析远程密钥配置证书中的 `ProvisioningInfo (OID 1.3.6.1.4.1.11129.2.1.30)`（`attested_entity`、`vb_state`、`certs_issued`、`is_lost_device`），识别「复用真机远程配置中间证书重签叶子」。
-  - 内置 1,822 条 Google 官方离线吊销快照（`assets/attestation_status_snapshot.json`），同时匹配十六进制 / 十进制序列号并遵守旧根 `f92009e853b6b045` 的非叶子过期豁免；无 VINTF 远程配置声明却出现过期短周期批次链时识别静态离线证书。
+  - 内置 1,828 条 Google 官方离线吊销快照（`assets/attestation_status_snapshot.json`），同时匹配十六进制 / 十进制序列号并遵守旧根 `f92009e853b6b045` 的非叶子过期豁免；无 VINTF 远程配置声明却出现过期短周期批次链时识别静态离线证书。
   - Android 16/17（API 36+ 且 KeyMint ≥ 400）调用 `KeyStoreManager.getSupplementaryAttestationInfo(MODULE_HASH)`，与证书 `Tag 724` 逐字节比对，并解析 `SET OF Module { name, version }` 与 `/apex/apex-info-list.xml` 活跃版本交叉闭环。
   - 输出 6 态判别：`NATIVE_GREEN` / `SELF_SIGNED_YELLOW` / `NATIVE_ORANGE` / `SPOOFED_GREEN (eGreen)` / `FORCED_OR_SPLIT_ORANGE (fOrange)` / `FAILED_RED`。
 - **`A9` 密钥库操作句柄生命周期与异常链一致性（`att_binder_lifecycle`）**
@@ -101,7 +101,7 @@
   - 真实 ART JIT 可执行映射必须是 `MAP_SHARED`（`r-xs`）并与同 inode 的 `/memfd:jit*` 成对出现（或 Android 13 的 `[anon:dalvik-jit-code-cache]`），据此识别伪装的 JIT 缓存与 `"/jit-cache"` 幻影路径。
   - 识别未登记的 `\x7fELF`（校验 `EM_AARCH64`）、抹头匿名 ELF 三段聚类、带特殊标签的匿名 TLS 分配页与无名结构页、未加载库上的 `mlock` 跳板页（`VmFlags: lo`）以及 4 页脏 `---p` 故障陷阱映射；全部采用 `mincore()` + 安全管道读内存（零 RSS 膨胀、无 MTE 崩溃），加载 GPU / WebView 时对无特征的纯匿名可执行页降级防误报。
 - **`B5` 核心共享库代码段磁盘与内存一致性（`core_elf_text_audit`）**：Phase 0b 将核心库 `.text`（上限 32MB）与磁盘逐字节比对。
-- **`B5` 全量符号跳转表与全局偏移表归属审计（`full_elf_got_audit`）**：审计至多 256 个库的 `R_AARCH64_JUMP_SLOT` 与 `DT_RELA R_AARCH64_GLOB_DAT`（`STT_FUNC`，覆盖 `-fno-plt`），并以 `dladdr` 校验关键系统调用包装符号的函数入口。
+- **`B5` 全量符号跳转表与全局偏移表归属审计（`full_elf_got_audit`）**：审计至多 2,048 个库的 `DT_RELA`/`DT_REL` `JUMP_SLOT` 与 `GLOB_DAT`（`STT_FUNC`，覆盖 `-fno-plt` 与 ARM64/ARM32/x86_64），并以 `dladdr` 校验关键系统调用包装符号的函数入口。
 - **`B5` 进程句柄、匿名内存文件与套接字环境（`proc_fd_memfd_env`）**：`fcntl(F_GET_SEALS)` 检查只读密封的非 JIT `memfd`，以及非 `/dev/socket/` 的 `SO_PEERCRED uid == 0` 套接字（Tier 2 启发式）。
 - **`B6` 用户进程优先级系统调用双向一致性（`user_prio_consistency`）**
   - 采用无降权的 `setpriority(PRIO_USER, u, -20)` 与当前用户空间（`uid / 100000`）感知窗口，比对查询 / 设置的双向结果（含瞬态 `lmkd` 抖动单次复核）。
@@ -166,7 +166,7 @@
 - **`D3` 系统属性共享内存域与只读属性篡改（`prop_area_integrity`）**：解析二进制 `PropertyInfoArea`（校验 `minimum_supported_version <= 1`）并与磁盘 `*_property_contexts` 求差集；枚举 12 项启动期不可变 `ro.*` 的写计数 `(serial >> 1) & 0x7fff`（排除多分区 `build.prop` 合法覆盖）；在属性枚举后重扫全部 150+ 个可读 `prop_area`，检查删除留下的空叶墓碑、`ro.boot.selinux=permissive` 与安全属性的物理分配顺序单调性。
 - **`D4` 进程入口锚点、内核版本与芯片标识一致（`kernel_entry_anchor`）**：核验 `getauxval(AT_ENTRY)`、`/proc/self/auxv` 与主可执行文件 `base + e_entry` 三源一致；解析 `[vdso]` 的 `.note.Linux` 版本（带边界检查）对照 `uname()`；在绑核子进程中读取 EL0 `MRS MIDR_EL1` 对照 `/proc/cpuinfo`。
 - **`D1A` 内核系统调用 ABI 优先级与哨兵页校验（`kernel_abi_guard`）**：在按动态页长对齐的一次性子进程中，以 `PROT_NONE` 哨兵页与 `execveat (281)` 等调用验证内核「先取路径、后校验标志」的参数处理顺序（`getname_flags()` 先于 `do_execveat_common()`），拦截层改变顺序即暴露。
-- **`D5` 负长度截断系统调用边界行为异常（`abi_truncate_boundary`）**：对 `__NR_truncate (45)` 传入负长度——原生内核在复制路径后即快速失败；若存在在复制路径前额外读取用户内存的拦截路径，会体现为页访问差异。按内核 `< 6.7`（懒分配页 `mincore 0→1`）与 `>= 6.7`（32MB 冷页 3 轮交错计时）两种模式检测，全程零 `malloc`。
+- **`D5` 负长度截断系统调用边界行为异常（`abi_truncate_boundary`）**：仅在 AArch64 内核启用（其他 ABI 自动降级为「不可用」）；对 `__NR_truncate (45)` 传入负长度——原生 `do_sys_truncate()` 在调用 `user_path()` 复制路径之前即返回 `-EINVAL`，若拦截路径提前读取用户态路径内存则会留下页访问差异。按内核 `< 6.7`（懒分配页 `mincore 0→1`，Tier 1）与 `>= 6.7`（32MB 冷页 3 轮交错计时，Tier 2）两种模式在全异步信号安全子进程中检测，全程零 `malloc`。
 - **`D6` 策略节点时间戳断层与服务软重启代际（`policy_timestamp_chronometer`）**
   - 以 `newfstatat` 读取 `/sys/fs/selinux/enforce` 的 VFS 修改时间，与 `class` / `booleans` / `policy` 节点及开机时间对比，识别开机后很久才被改写的时间断层（Tier 1）。
   - 经 Bionic `prop_area` 审计 `init.svc.zygote`（`>= 3`）、`init.svc.surfaceflinger`（`>= 3`）与 `sys.boot_completed`（`>= 1`）的写入代际，对照从未重启的 `statsd` / `tombstoned`（`== 0`），识别「仅用户空间软重启」的痕迹（独立 Tier 2，避免 GPU 看门狗导致的误报）。

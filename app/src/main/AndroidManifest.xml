@@ -14,6 +14,7 @@
     </queries>
 
     <!-- Zero special/root permissions: runs strictly in standard untrusted_app sandbox -->
+    <!-- zygotePreloadName is ignored on API 28 and invoked only by Android 10+ (API 29+) -->
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
@@ -26,7 +27,8 @@
         android:theme="@style/Theme.SideChannelDetector"
         android:appComponentFactory="com.scdetector.app.HbAppComponentFactory"
         tools:replace="android:appComponentFactory"
-        android:zygotePreloadName="com.scdetector.app.HbZygotePreload">
+        android:zygotePreloadName="com.scdetector.app.HbZygotePreload"
+        tools:targetApi="q">
 
         <activity
             android:name=".MainActivity"

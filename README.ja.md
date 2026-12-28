@@ -1,13 +1,13 @@
 <div align="center">
 
-# 🍯 Honeypot Detector (`v2.5.1`)
+# 🍯 Honeypot Detector (`v2.6.0`)
 
 **Android 13–18 非 Root サンドボックス向け 決定論的ハニーポットプローブ・システム整合性研究フレームワーク**
 
 [简体中文](README.md) · [English](README.en.md) · [繁體中文](README.zh-TW.md) · **日本語**
 
 [![Android](https://img.shields.io/badge/Android-13%E2%80%9318%20(API%2033%E2%80%9338)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://source.android.com/)
-[![Architecture](https://img.shields.io/badge/Arch-ARM64--v8a-0091BD?style=flat-square)](https://developer.android.com/ndk/guides/abis)
+[![Architecture](https://img.shields.io/badge/Arch-ARM64%20%C2%B7%20ARM32%20%C2%B7%20x86__64-0091BD?style=flat-square)](https://developer.android.com/ndk/guides/abis)
 [![Page Size](https://img.shields.io/badge/Page%20Size-4KB%20%2F%2016KB%20Aligned-6750A4?style=flat-square)](https://developer.android.com/guide/practices/page-sizes)
 [![Sandbox](https://img.shields.io/badge/Sandbox-Non--Root%20%C2%B7%20Seccomp%3D2-0B57D0?style=flat-square)](#1-アーキテクチャとゼロ汚染-6-フェーズパイプライン)
 [![UI](https://img.shields.io/badge/UI-Material%203%20Expressive%20%C2%B7%20EN%2FZH%20%C2%B7%20DayNight-D97706?style=flat-square)](#3-クライアント体験と構造化-markdown-レポート)
@@ -30,14 +30,14 @@
 - **ゼロ特権サンドボックス**：通常のアプリサンドボックス内（非 Root、特殊権限なし）で動作し、全 53 項目の検査を完全オフラインで実行します。ネットワーク権限は設定画面での手動更新確認時のみ使用します（HTTPS 限定・GitHub ドメイン限定・64KB 上限）。Android 13–18、4KB / 16KB ページ、ARMv8–v9 に対応。
 - **決定論的「ハニーポット」不変量**：粗いブラックリストや高ノイズな全体計時に依存せず、純正システムでは起こり得ない矛盾と自己校正済みの決定論的チャネルで検証します。53 項目の名称はすべて中立的な異常記述（例：「マウントトポロジ・マウント ID 欠番・オーバーレイ異常」）で、特定ツール名には依存しません。
 - **完全なフォレンジック・追跡可能な判定**：各検査は結論サマリー、主要エビデンス文字列、全生サンプリングフィールド（`rawEvidence`）を出力し、検証や二次分析に利用できます。
-- **オフライン証明書チェーン・ハードウェア鍵検証**：Google 公式ハードウェアルート証明書（2016–2026、ポスト量子ルート含む）と 1,822 件の公式失効リストのオフラインスナップショットを内蔵。公式 SOTER SDK で生体認証ハードウェア鍵を検証し、起動状態を「純正グリーン／偽装グリーン／強制オレンジ」など 6 種に分類します。
+- **オフライン証明書チェーン・ハードウェア鍵検証**：Google 公式ハードウェアルート証明書（2016–2026、ポスト量子ルート含む）と 1,828 件の公式失効リストのオフラインスナップショットを内蔵。公式 SOTER SDK で生体認証ハードウェア鍵を検証し、起動状態を「純正グリーン／自己署名イエロー／偽装グリーン／強制オレンジ」等に分類します。
 - **Material 3 Expressive クライアント**：カードは初期折り畳み、展開で完全フォレンジック表示。システム追従の英中バイリンガル UI、3 段階テーマとダイナミックカラー、構造化 `.md` レポートのワンタップ出力に対応。
 
 ---
 
 ## 1. アーキテクチャとゼロ汚染 6 フェーズパイプライン
 
-検査を無秩序に実行すると互いに干渉します（早期の `fork()` はメモリページ状態を変え、早期のライブラリ読込はリンカ状態を変え、ハードウェア鍵操作の同時実行はスロットを追い出し合います）。そのため `v2.5.1` は副作用の大きさに応じて全検査を 6 フェーズに並べます。最初の 2 フェーズで読み取り専用の「現場凍結」を行い、以降のフェーズで副作用のある検査を段階的に実行し、プロセス状態を変える操作は使い捨て子プロセスまたは独立プロセスで実行します。
+検査を無秩序に実行すると互いに干渉します（早期の `fork()` はメモリページ状態を変え、早期のライブラリ読込はリンカ状態を変え、ハードウェア鍵操作の同時実行はスロットを追い出し合います）。そのため `v2.6.0` は副作用の大きさに応じて全検査を 6 フェーズに並べます。最初の 2 フェーズで読み取り専用の「現場凍結」を行い、以降のフェーズで副作用のある検査を段階的に実行し、プロセス状態を変える操作は使い捨て子プロセスまたは独立プロセスで実行します。
 
 ```mermaid
 flowchart TD

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Do NOT suppress NewApi or MissingPermission globally; keep full checks active on :app! -->
+    <!-- Only scope third-party vendored :soter-core or verified intentional exemptions below. -->
+</lint>

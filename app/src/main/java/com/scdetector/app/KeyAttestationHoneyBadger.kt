@@ -46,8 +46,8 @@ import kotlin.math.ln
  *   A3 (Canonical DER + Tag 709/724 + /apex/apex-info-list.xml + Tag 710-717 + Vulkan GPU),
  *   A7 (RootOfTrust <-> vbmeta + OEM-safe same-partition SPL + Persistent K_sentinel ReAttest watchdog).
  * - Phase 3A (Segmented): A4 (Native libbinder_ndk IKeystoreService Stable AIDL metadata & singleton).
- * - Phase 4A (Segmented Serial): A6 (maxUsageCount=1 + 0/128/129B + X25519/Ed25519/OAEP-MGF1) ->
- *   A5 (StrongBox prohibited algorithms + concurrent MAX_OPERATIONS slot & LRU pruning).
+ * - Phase 4A (Segmented Serial): A6 (maxUsageCount=1 + 0/128/129B + X25519 KeyUsage + ORIGIN_IMPORTED) ->
+ *   A5 (StrongBox prohibited algorithms RSA-4096 / X25519 / P-384).
  */
 object KeyAttestationHoneyBadger {
 

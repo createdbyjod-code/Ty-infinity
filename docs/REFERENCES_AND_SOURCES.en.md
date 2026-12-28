@@ -49,7 +49,7 @@ When designing cross-OEM structural whitelists, noise-reduction guards, and boun
 - **`vvb2060/KeyAttestation` & `eltavine/Duck-Detector-Refactoring` public repos & issues**:
   - Xiaomi occasional `-74 (ATTESTATION_KEYS_NOT_PROVISIONED)`, CN-ROM MediaTek unprovisioned RKP StrongBox, MediaTek KeyMint 3.0 `K_attest` X.509 quirk, Samsung Knox / Huawei non-GMS root differences, RKP `ProvisioningInfo (OID .30)` StrongBox identification, and Google legacy root `f92009e853b6b045` non-leaf expiry exemption.
 - **Google Official Key Attestation Revocation List (`https://android.googleapis.com/attestation/status`) & API 36 `KeyStoreManager` specification**:
-  - Offline CRL snapshot bundled at `app/src/main/assets/attestation_status_snapshot.json` (1,822 revoked serials) and Android 16/17 `getSupplementaryAttestationInfo(MODULE_HASH)` verification.
+  - Offline CRL snapshot bundled at `app/src/main/assets/attestation_status_snapshot.json` (1,828 revoked serials, refreshed Dec 2026) and Android 16/17 `getSupplementaryAttestationInfo(MODULE_HASH)` verification.
 - **Community Contributions & Issue Proposals**:
   - Special thanks to **[@QiuVQ67](https://github.com/QiuVQ67)** ([Issue #2](https://github.com/mingzun09/Honeypot-Detector/issues/2)) for discovering and analyzing the Oplus/ColorOS `Settings.Secure.debug_package` zero-permission sideload package ledger, integrated in `v2.5.0` as Channel 2 of probe `[B16]`.
 

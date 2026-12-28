@@ -1,4 +1,4 @@
-# Honeypot Detector v2.5 架構設計、蜜罐探針原理與相容性詳解
+# Honeypot Detector v2.6 架構設計、蜜罐探針原理與相容性詳解
 
 [简体中文](ARCHITECTURE_AND_PROBES.md) · [English](ARCHITECTURE_AND_PROBES.en.md) · **繁體中文** · [日本語](ARCHITECTURE_AND_PROBES.ja.md)
 
@@ -17,7 +17,7 @@
 3. 對自身 UID 呼叫 `setpriority(PRIO_USER, my_uid, +10)` 會永久降低本行程排程優先權（改傳 `-20` 可在 `find_user()` 之後因權限不足回傳 `-EACCES`，達成零副作用等效觀測）；
 4. 並發 `Signature.initSign()` 硬體槽位壓測若先於常規金鑰證明執行，會觸發安全晶片 LRU 驅逐並干擾正常金鑰操作。
 
-因此 `v2.5.1` 在 [hb_engine.c](../native-core/src/hb_engine.c)、[hb_snapshot.c](../native-core/src/hb_snapshot.c) 與 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中強制實施以下拓撲序（Phase 0–1 先凍結現場，再並發扇出獨立引擎，兼顧零自污染與 50%–70% 提速）：
+因此 `v2.6.0` 在零 STL C++20 原生引擎 [hb_engine.cpp](../native-core/src/hb_engine.cpp)、[hb_snapshot.cpp](../native-core/src/hb_snapshot.cpp)、[hb_arch_syscall.hpp](../native-core/src/hb_arch_syscall.hpp) 與 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中強制實施以下拓撲序（相容 `arm64-v8a`/`armeabi-v7a`/`x86_64`，零自污染）：Phase 0–1 先凍結現場，再並發扇出獨立引擎，兼顧零自污染與 50%–70% 提速：
 
 | 階段 | 模式 | 執行內容與隔離機制 | 消費的檢測項 |
 | :--- | :--- | :--- | :--- |
@@ -41,11 +41,11 @@
 - **`A3` 硬體證明 DER 結構與擴展欄位校驗（`att_der_structure`）**：自研嚴格 ASN.1 DER 解析器校驗 `AuthorizationList` 標籤升序與最短長度；接受位於 `softwareEnforced` 或 `hardwareEnforced` 的 32 位元組 `Tag 724`；Android ≤ 15 豁免 `Tag 709`。
 - **`A3` 裝置屬性證明與實體 GPU 一致性（`att_device_props_gpu`）**：呼叫 `setDevicePropertiesAttestationIncluded(true)`，`-66` 時降級；**成功卻不含任何 Tag 710–717** 即為協議違背；並以無頭 `libvulkan.so` 取得真實 GPU `vendorID` 與品牌／型號交叉比對。
 - **`A4` 原生金鑰庫 AIDL 中繼資料與句柄單例（`att_binder_aidl`）**：經 `libbinder_ndk` 傳送 `getInterfaceVersion (0x00ffffff)` 與 `getInterfaceHash (0x00fffffe)`，確認服務與 TEE / StrongBox 句柄同源，且 `getSecurityLevel(TEE)` 回傳同一單例。
-- **`A5` 強安全晶片演算法禁區與硬體約束（`att_strongbox_limits`）**：要求 StrongBox 必須拒絕的演算法（RSA-4096 / X25519，EC P-384 為啟發式），並觀察 8 路並發 `initSign()` 的硬體 LRU 驅逐。
-- **`A6` 金鑰證明協議邊界與單次使用約束（`att_keymint_bounds`）**：測試 `0B` / `128B` / `129B` 挑戰值邊界、`setMaxUsageCount(1)`、`X25519`、`Ed25519` 與 `ORIGIN_IMPORTED` 匯入邊界。
+- **`A5` 強安全晶片演算法禁區與硬體約束（`att_strongbox_limits`）**：要求 StrongBox 必須拒絕的演算法（RSA-4096 / X25519，EC P-384 為啟發式），於 `finally` 釋放全部暫時金鑰。
+- **`A6` 金鑰證明協議邊界與單次使用約束（`att_keymint_bounds`）**：測試 `0B` / `128B` / `129B` 挑戰值邊界、`setMaxUsageCount(1)`、`X25519` 與 `ORIGIN_IMPORTED` 匯入邊界。
 - **`A7` 信任根摘要與同源安全補丁一致性（`att_rot_vbmeta`）**：僅在同分區內核對補丁級別，比對信任根啟動金鑰／摘要與 `ro.boot.*` 屬性；證書補丁超前 ROM 編譯時間 90 天以上判為 Tier 2；`sys.usb.adb.disabled` 僅為空白字元（單一空格 `0x20`）判為 Tier 1（屬性改寫腳本殘痕）。
 - **`A7` 持久化哨兵金鑰鏈不可變性監測（`att_sentinel_immutability`）**：首次執行產生 `hb_sentinel_v2` 並記錄證書鏈 SHA-256，之後每次比對並即時驗簽。
-- **`A8` 遠端設定、證書吊銷與啟動態判別（`att_rkp_crl_egreen`）**：零依賴 CBOR 解碼 `ProvisioningInfo (OID .30)`；內建 1,822 筆官方吊銷快照（遵守舊根 `f92009e853b6b045` 非葉子過期豁免）；Android 16/17 以 `getSupplementaryAttestationInfo(MODULE_HASH)` 與 `Tag 724` 及 `/apex/apex-info-list.xml` 閉環；輸出 `NATIVE_GREEN` / `SELF_SIGNED_YELLOW` / `NATIVE_ORANGE` / `SPOOFED_GREEN (eGreen)` / `FORCED_OR_SPLIT_ORANGE (fOrange)` / `FAILED_RED` 六態。
+- **`A8` 遠端設定、證書吊銷與啟動態判別（`att_rkp_crl_egreen`）**：零依賴 CBOR 解碼 `ProvisioningInfo (OID .30)`；內建 1,828 筆官方吊銷快照（遵守舊根 `f92009e853b6b045` 非葉子過期豁免）；Android 16/17 以 `getSupplementaryAttestationInfo(MODULE_HASH)` 與 `Tag 724` 及 `/apex/apex-info-list.xml` 閉環；輸出 `NATIVE_GREEN` / `SELF_SIGNED_YELLOW` / `NATIVE_ORANGE` / `SPOOFED_GREEN (eGreen)` / `FORCED_OR_SPLIT_ORANGE (fOrange)` / `FAILED_RED` 六態。
 - **`A9` 金鑰庫操作句柄生命週期與異常鏈一致性（`att_binder_lifecycle`）**：合成操作句柄（`abort()` 後 `finish()` 回傳空訊息體 `-28`，Tier 1）、AOSP 從未出現的異源錯誤格式（Tier 1，已排除原生 `Update failed for AppUid(...)`）、`TAG_EARLY_BOOT_ONLY` 必返 `-73`（Tier 1）、以 Binder 往返基線歸一化的 AES-GCM 人工延遲地板（Tier 2），以及僅限高通的 17/35 槽位差分（Tier 2）。
 - **`A10` 金鑰特徵閉環與包裝匯入差分（`att_char_wrap_diff`）**：`H1` / `H1b` 以 `getKeyEntry()` 解析底層硬體特徵並與證書及 EC / AES 特徵比對；`H3a` 執行 CTS `SecureKeyWrapper` 匯入差分；`H4a` 比較兩條路徑上 `setMaxUsageCount(1)` 的一致性。
 - **`A11` 生物認證硬體金鑰協議與邊界校驗（`biometric_key_protocol`）**：離線整合官方 `Tencent/soter`（`:soter-core`，BSD-3-Clause），涵蓋證書模式、Treble 前與 Treble 實作；`S1` / `S1b` 純大數 RSASSA-PSS 驗簽與偽造特徵；`S2` 依固定優先序 VINTF HAL（含 `vendor.xiaomi.hardware.soterservice`）、AuthKey 驗簽與 challenge / UID 判定（高通拒簽 `-26`、聯發科 Trustonic 零指紋 `fid='0'` 及非高通原廠 `ut_TEE` 已驗簽快取數值 `fid` 均為正常，同時雙向攔截 HAL 與 `tee_n` 矛盾及高通未認證出簽）；`S3a` / `S3b` 參數邊界；`S4` 三端 `cpu_id` 閉環並自動正規化二進位與「ASCII 十六進位 + `\0`」編碼；`S5`–`S7` UID、簽章鏈與可見性閉環；`S8` TA 存活判定（舊介面回傳空值不計入）；`S9`–`S11` SDK 交叉核驗、HAL 服務狀態與凍結／磁碟 APK 審計；並與 `C3` / `C5` / `D2` / `B16` 四路聯合，在服務遭隱藏偽裝「不支援」時升級為 Tier 1（`FROZEN_OR_HIDDEN`）。
@@ -57,7 +57,7 @@
 - **`B3` 行程退出回呼表指標合法性與重壓實代數（`bionic_atexit_audit`）**：剝離 PAC / TBI / MTE 後校驗 24 位元組回呼條目全部落於已登記程式碼段，並依 `頁大小 / 24` 核驗 `recompact()` 規律。
 - **`B4` 記憶體映射與連結器閉環及隱身映像審計（`vma_linker_closure`）**：真實 JIT 必須為 `MAP_SHARED` 並與同 inode 的 `/memfd:jit*` 成對；偵測未登記 ELF、抹頭三段聚類、特殊標籤匿名 TLS 頁、`"/jit-cache"` 幻影路徑、`mlock` 跳板與 4 頁髒 `---p` 陷阱映射（`mincore()` + 安全管道讀取）。
 - **`B5` 核心共享庫程式碼段磁碟與記憶體一致性（`core_elf_text_audit`）**：核心庫 `.text`（上限 32MB）逐位元組比對。
-- **`B5` 全量符號跳轉表與全域偏移表歸屬審計（`full_elf_got_audit`）**：審計至多 256 個庫的 `JUMP_SLOT` 與 `GLOB_DAT`（`STT_FUNC`），並以 `dladdr` 校驗關鍵包裝函式入口。
+- **`B5` 全量符號跳轉表與全域偏移表歸屬審計（`full_elf_got_audit`）**：審計至多 2,048 個庫的 `DT_RELA`/`DT_REL` `JUMP_SLOT` 與 `GLOB_DAT`（`STT_FUNC`），並以 `dladdr` 校驗關鍵包裝函式入口。
 - **`B5` 行程句柄、匿名記憶體檔案與通訊端環境（`proc_fd_memfd_env`）**：唯讀密封的非 JIT `memfd` 與 `SO_PEERCRED uid == 0` 通訊端（Tier 2）。
 - **`B6` 使用者行程優先權系統呼叫雙向一致性（`user_prio_consistency`）**：無降權 `setpriority(-20)` 雙向比對；並以 `voluntary_ctxt_switches` 鎖步識別使用者態通知攔截——原生 32 次呼叫增量為 `0`，被攔截時 `>= 28`（實機 `32/32` 對照 `getpid` 的 `0/0`）。
 - **`B6` 核心存活系統錨點 UID 優先權查詢（`live_anchor_prio`）**：對必然存活的系統元件 UID 查詢優先權。
@@ -95,7 +95,7 @@
 - **`D3` 系統屬性共享記憶體域與唯讀屬性竄改（`prop_area_integrity`）**：`property_info` 與磁碟 `*_property_contexts` 差集、12 項不可變 `ro.*` 寫入計數、枚舉後重掃 150+ 個 `prop_area` 的刪除墓碑與物理分配單調性。
 - **`D4` 行程入口錨點、內核版本與晶片標識一致（`kernel_entry_anchor`）**：`AT_ENTRY` 三源一致、`[vdso]` 版本對照 `uname()`、綁核讀取 `MIDR_EL1`。
 - **`D1A` 內核系統呼叫 ABI 優先序與哨兵頁校驗（`kernel_abi_guard`）**：以 `PROT_NONE` 哨兵頁與 `execveat (281)` 驗證「先取路徑、後校驗旗標」順序。
-- **`D5` 負長度截斷系統呼叫邊界行為異常（`abi_truncate_boundary`）**：`__NR_truncate (45)` 負長度請求原生應快速失敗；依內核 `< 6.7` / `>= 6.7` 兩種模式偵測攔截路徑的額外頁存取，零 `malloc`。
+- **`D5` 負長度截斷系統呼叫邊界行為異常（`abi_truncate_boundary`）**：僅於 AArch64 內核啟用（其他 ABI 降級「不可用」）；`__NR_truncate (45)` 原生在 `user_path()` 前即返 `-EINVAL`；依內核 `< 6.7`（Tier 1）與 `>= 6.7`（Tier 2）兩種模式偵測額外頁存取，全非同步訊號安全且零 `malloc`。
 - **`D6` 策略節點時間戳斷層與服務軟重啟代際（`policy_timestamp_chronometer`）**：`/sys/fs/selinux/enforce` 修改時間相對其他策略節點與開機時間的斷層（Tier 1），以及 `init.svc.zygote` / `surfaceflinger` / `sys.boot_completed` 對照 `statsd` / `tombstoned` 的軟重啟代際（Tier 2）。
 
 ---

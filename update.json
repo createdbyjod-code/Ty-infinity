@@ -1,24 +1,24 @@
 {
-  "version": "2.5.1",
-  "versionCode": 252,
-  "tag": "v2.5.1",
-  "releaseDate": "2026-12-28",
+  "version": "2.6.0",
+  "versionCode": 260,
+  "tag": "v2.6.0",
+  "releaseDate": "2026-12-29",
   "minSdk": 28,
-  "abi": "arm64-v8a",
-  "apkName": "HoneypotDetector-v2.5.1-arm64-v8a.apk",
-  "apkUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/download/v2.5.1/HoneypotDetector-v2.5.1-arm64-v8a.apk",
-  "releaseUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/tag/v2.5.1",
-  "sha256": "eaa9c8349e3dba9fb85a9ceaf852dd93b7a8479aa178041dc1cf1a61c9e545ac",
+  "abi": "arm64-v8a,armeabi-v7a,x86_64",
+  "apkName": "HoneypotDetector-v2.6.0-multiabi.apk",
+  "apkUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/download/v2.6.0/HoneypotDetector-v2.6.0-multiabi.apk",
+  "releaseUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/tag/v2.6.0",
+  "sha256": "c03708fc8ffb50d66b51e81ed316bc19b2f15846fd06b7554daa5045b2b9babe",
   "changelog": {
     "zh": [
-      "修复 [C3] 只读目录物理布局与真实路径异常（vfs_ro_dirent）在 Linux 4.19 回移版 EROFS 及未合入上游 commit ecce9212d0fd 的 Linux 5.4–5.19 内核上的 I2 Tier-1 误报，及其连带触发 soterAppDirAnom=true 进而可能升级 [A11] 的二次误报",
-      "[C3] 目录字节账本 I2 升级为双语义校验：自动识别 Linux 6.0+ 逐项 +12（per_entry_12）与旧版块粒度（block_base_legacy）d_off；旧语义下仍严格校验 I1 尾偏移闭合、I3 尾块字节闭合、块首对齐、跨块连续（blk_skip）以及跨 getdents64 缓冲区满批次偏移精确闭合",
-      "新增全机跨目录 EROFS 方言一致性硬校验（现代与旧语义混存或 Linux >= 6.0 出现旧语义立即判异，防止版本号伪装绕过），并在 [C3] rawEvidence 补充 kernelMajor、kernelMinor、erofsDoffDialect、erofsModernDirs、erofsLegacyDirs 与 sampleDoff 诊断字段"
+      "原生核心全面重写为零 STL C++20（-DANDROID_STL=none -fno-exceptions -fno-rtti -fno-use-cxa-atexit）+ 最小 ARM64/ARM32/x86_64 汇编抽象层，引入 RAII（ScopedFd/ScopedMmap/OwnedBuf/SafeJsonWriter/ScopedAIBinder/ScopedAParcel/CheckedSpan），正式支持 arm64-v8a、armeabi-v7a 与 x86_64 三架构（64 位 16KB 对齐，零 libc++/__cxa_atexit 自污染）",
+      "探针源码级增强与多环境降噪：[A10] 修正 SecurityLevel::KEYSTORE=100 与前向解析；[B12] 升级用户态+内核原始 rt_sigaction 双层审计；[B3] 修正 Bionic needs_recompaction() 同页公式、Android 9–13 长度守卫与 RenderThread 并发 dlopen 竞态；[B5] 支持 DT_REL/DT_RELA 与 2048 库上限及分块安全拷贝；[C2] 8 KiB 流式 maps 消除截断误报；[D5] 非 ARM64 自动降级、Mode B 调整为 Tier-2；[A2/A3/A7/A8] 支持离线纯 RKP（24/16 等）降级、锁 BL 自定义 AVB（SELF_SIGNED_YELLOW）与未钉扎 OEM 根安全收敛；刷新 Google 官方离线 CRL 快照至 1,828 条",
+      "可测试架构、安全合规与完整验证：新增 NativeProbeGateway 与 ProbePipelinePlanner（支持跨子域指定），关闭 Release 外部 Intent 落盘与敏感日志（含 soter-core 静默），启用完整 Release Lint（0 错误）并完成 33 项 JVM 单测 + 95 项原生双架构单测 + 33 项独立代码审计闭环修复"
     ],
     "en": [
-      "Fixed [C3] vfs_ro_dirent I2 Tier-1 false positive on Linux 4.19 backported EROFS and pre-ecce9212d0fd Linux 5.4–5.19 kernels (block-granularity ctx->pos), eliminating the cascading soterAppDirAnom=true false escalation on [A11]",
-      "Upgraded [C3] directory byte-ledger I2 to dual-dialect validation supporting both Linux 6.0+ per-entry +12 (per_entry_12) and pre-6.0 block-granularity (block_base_legacy) d_off, while strictly enforcing I1 final offset, I3 tail byte closure, block-head alignment, contiguous block transitions (blk_skip), and exact mid-block getdents64 buffer-refill offsets",
-      "Added device-wide cross-directory EROFS dialect consistency checks (flagging mixed dialects or legacy block-base d_off on Linux >= 6.0 to resist uname version spoofing) and enriched [C3] rawEvidence with kernelMajor, kernelMinor, erofsDoffDialect, erofsModernDirs, erofsLegacyDirs, and sampleDoff"
+      "Rewrote native-core into zero-STL C++20 (-DANDROID_STL=none -fno-exceptions -fno-rtti -fno-use-cxa-atexit) with minimal ARM64/ARM32/x86_64 assembly abstraction and RAII primitives (ScopedFd/ScopedMmap/OwnedBuf/SafeJsonWriter/ScopedAIBinder/ScopedAParcel/CheckedSpan), expanding builds to arm64-v8a, armeabi-v7a, and x86_64 (16KB aligned on 64-bit, zero libc++/__cxa_atexit self-pollution)",
+      "AOSP-verified probe upgrades & FP controls: fixed [A10] SecurityLevel::KEYSTORE=100 and forward-compatible KeyParameter parsing; upgraded [B12] to dual-layer user + raw kernel rt_sigaction audit; hardened [B3] with exact Bionic same-page needs_recompaction() math, Android 9–13 st_size guard, and concurrent-dlopen verification; expanded [B5] to DT_REL+DT_RELA, 2048-lib cap, and chunked safe copy; moved [C2] to 8 KiB streaming /proc/self/maps; gated [D5] to AArch64 and Mode B to Tier-2; handled offline RKP (24/16), locked custom-AVB (SELF_SIGNED_YELLOW), and unpinned OEM roots safely; refreshed offline Google CRL snapshot to 1,828 entries",
+      "Architecture, release hardening & verification: added testable NativeProbeGateway & cross-subdomain ProbePipelinePlanner, gated release external-intent dumps and silenced release soter-core logs, enabled full Release Lint (0 errors), and passed 33 JVM unit tests, 95 native tests on both x86_64 & arm64-v8a, and all 33 independent code audit fixes"
     ]
   }
 }

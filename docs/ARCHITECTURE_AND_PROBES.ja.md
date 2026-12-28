@@ -1,4 +1,4 @@
-# Honeypot Detector v2.5 アーキテクチャ設計・ハニーポットプローブ原理・互換性詳解
+# Honeypot Detector v2.6 アーキテクチャ設計・ハニーポットプローブ原理・互換性詳解
 
 [简体中文](ARCHITECTURE_AND_PROBES.md) · [English](ARCHITECTURE_AND_PROBES.en.md) · [繁體中文](ARCHITECTURE_AND_PROBES.zh-TW.md) · **日本語**
 
@@ -17,7 +17,7 @@
 3. 自 UID への `setpriority(PRIO_USER, my_uid, +10)` は優先度を恒久的に下げます（代わりに `-20` を渡すと `find_user()` 通過後に `-EACCES` となり、副作用ゼロで同等の観測ができます）；
 4. 並列 `Signature.initSign()` のスロット負荷試験を通常の鍵証明より先に実行すると、セキュアエレメントの LRU 追い出しが発生します。
 
-そのため `v2.5.1` では [hb_engine.c](../native-core/src/hb_engine.c)・[hb_snapshot.c](../native-core/src/hb_snapshot.c)・[HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) にて以下の順序を厳格に適用し、Phase 0–1 で現場を凍結した後に独立エンジンを並列実行します（自己汚染ゼロで 50%–70% 高速化）：
+そのため `v2.6.0` ではゼロ STL C++20 ネイティブコア [hb_engine.cpp](../native-core/src/hb_engine.cpp)・[hb_snapshot.cpp](../native-core/src/hb_snapshot.cpp)・[hb_arch_syscall.hpp](../native-core/src/hb_arch_syscall.hpp) と [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) にて以下の順序を厳格に適用し（`arm64-v8a`/`armeabi-v7a`/`x86_64` 対応）、Phase 0–1 で現場を凍結した後に独立エンジンを並列実行します（自己汚染ゼロで 50%–70% 高速化）：
 
 | フェーズ | モード | 実行内容と隔離機構 | 対象の検査 |
 | :--- | :--- | :--- | :--- |
@@ -41,11 +41,11 @@
 - **`A3` ハードウェア証明 DER 構造・拡張フィールド検証（`att_der_structure`）**：厳格な ASN.1 DER パーサで `AuthorizationList` タグの昇順と最短長を検証。`softwareEnforced` / `hardwareEnforced` いずれの 32 バイト `Tag 724` も受理し、Android ≤ 15 では `Tag 709` を免除します。
 - **`A3` デバイス属性証明・物理 GPU 整合性（`att_device_props_gpu`）**：`setDevicePropertiesAttestationIncluded(true)` が `-66` なら降格、**成功したのに Tag 710–717 が皆無**ならプロトコル違反。ヘッドレス `libvulkan.so` で実 GPU の `vendorID` を取得しブランド／機種と照合します。
 - **`A4` ネイティブ鍵ストア AIDL メタデータ・ハンドル単一性（`att_binder_aidl`）**：`libbinder_ndk` 経由で `getInterfaceVersion (0x00ffffff)` / `getInterfaceHash (0x00fffffe)` を送り、サービスと TEE / StrongBox ハンドルの同源性と `getSecurityLevel(TEE)` の単一性を確認します。
-- **`A5` StrongBox 禁止アルゴリズム・ハードウェア制約（`att_strongbox_limits`）**：StrongBox が拒否すべきアルゴリズム（RSA-4096 / X25519、EC P-384 はヒューリスティック）を要求し、8 並列 `initSign()` の LRU 追い出しも観測します。
-- **`A6` 鍵証明プロトコル境界・単回使用制約（`att_keymint_bounds`）**：`0B` / `128B` / `129B` チャレンジ境界、`setMaxUsageCount(1)`、`X25519`、`Ed25519`、`ORIGIN_IMPORTED` を検証します。
+- **`A5` StrongBox 禁止アルゴリズム・ハードウェア制約（`att_strongbox_limits`）**：StrongBox が拒否すべきアルゴリズム（RSA-4096 / X25519、EC P-384 はヒューリスティック）を要求し、`finally` で全一時鍵を破棄します。
+- **`A6` 鍵証明プロトコル境界・単回使用制約（`att_keymint_bounds`）**：`0B` / `128B` / `129B` チャレンジ境界、`setMaxUsageCount(1)`、`X25519`、`ORIGIN_IMPORTED` を検証します。
 - **`A7` 信頼ルートダイジェスト・同源セキュリティパッチ整合性（`att_rot_vbmeta`）**：同一パーティション内でのみパッチを比較し、信頼ルートの起動鍵／ダイジェストと `ro.boot.*` を照合。証明書パッチが ROM ビルド日時より 90 日超先行すれば Tier 2、`sys.usb.adb.disabled` が空白文字のみ（`0x20`）なら Tier 1（プロパティ書換スクリプトの痕跡）。
 - **`A7` 永続センチネル鍵チェーン不変性監視（`att_sentinel_immutability`）**：初回に `hb_sentinel_v2` を生成してチェーン SHA-256 を記録し、毎回比較・署名検証します。
-- **`A8` リモートプロビジョニング・失効・起動状態判定（`att_rkp_crl_egreen`）**：依存ゼロ CBOR で `ProvisioningInfo (OID .30)` を解析。1,822 件の公式失効スナップショット（旧ルート `f92009e853b6b045` の非リーフ期限切れ免除に準拠）を照合し、Android 16/17 では `getSupplementaryAttestationInfo(MODULE_HASH)` を `Tag 724` と `/apex/apex-info-list.xml` で閉ループ検証。`NATIVE_GREEN` / `SELF_SIGNED_YELLOW` / `NATIVE_ORANGE` / `SPOOFED_GREEN (eGreen)` / `FORCED_OR_SPLIT_ORANGE (fOrange)` / `FAILED_RED` の 6 状態を出力します。
+- **`A8` リモートプロビジョニング・失効・起動状態判定（`att_rkp_crl_egreen`）**：依存ゼロ CBOR で `ProvisioningInfo (OID .30)` を解析。1,828 件の公式失効スナップショット（旧ルート `f92009e853b6b045` の非リーフ期限切れ免除に準拠）を照合し、Android 16/17 では `getSupplementaryAttestationInfo(MODULE_HASH)` を `Tag 724` と `/apex/apex-info-list.xml` で閉ループ検証。`NATIVE_GREEN` / `SELF_SIGNED_YELLOW` / `NATIVE_ORANGE` / `SPOOFED_GREEN (eGreen)` / `FORCED_OR_SPLIT_ORANGE (fOrange)` / `FAILED_RED` の 6 状態を出力します。
 - **`A9` 鍵ストア操作ハンドルライフサイクル・例外チェーン整合性（`att_binder_lifecycle`）**：合成操作ハンドル（`abort()` 後の `finish()` が空ボディの `-28`、Tier 1）、AOSP に存在しない異源エラー形式（Tier 1、純正の `Update failed for AppUid(...)` は除外）、`TAG_EARLY_BOOT_ONLY` の `-73` 必須（Tier 1）、Binder 往復基準で正規化した AES-GCM の人工遅延下限（Tier 2）、Qualcomm 限定の 17/35 スロット差分（Tier 2）。
 - **`A10` 鍵特性閉ループ・ラップ鍵インポート差分（`att_char_wrap_diff`）**：`H1` / `H1b` は `getKeyEntry()` で内部ハードウェア特性を取得し証明書・EC / AES 特性と照合、`H3a` は CTS `SecureKeyWrapper` インポート差分、`H4a` は 2 経路での `setMaxUsageCount(1)` 一致性を比較します。
 - **`A11` 生体認証ハードウェア鍵プロトコル・境界検証（`biometric_key_protocol`）**：公式 `Tencent/soter`（`:soter-core`、BSD-3-Clause）をオフライン統合し、証明書モード・Treble 前・Treble 実装に対応。`S1` / `S1b` は純 BigInteger RSASSA-PSS 検証と偽造特徴、`S2` は固定優先度の VINTF HAL（`vendor.xiaomi.hardware.soterservice` 含む）・AuthKey 検証・challenge / UID による判定（Qualcomm の拒否 `-26`、MediaTek Trustonic のゼロ指紋 `fid='0'`、署名検証済みの非 Qualcomm `ut_TEE` キャッシュ数値 `fid` はいずれも正常とし、双方向の HAL 矛盾や Qualcomm 未認証署名は Tier 1 で拒否）、`S3a` / `S3b` は引数境界、`S4` は 3 者 `cpu_id` 閉ループとバイナリ／「ASCII 16 進 + `\0`」エンコードの自動正規化、`S5`–`S7` は UID・署名チェーン・可視性閉ループ、`S8` は TA 生存判定（旧インターフェースの空値は無視）、`S9`–`S11` は SDK 照合・HAL サービス状態・凍結／ディスク APK 監査。さらに `C3` / `C5` / `D2` / `B16` の 4 経路と連携し、サービス隠蔽で「非対応」を装う状態を Tier 1（`FROZEN_OR_HIDDEN`）に格上げします。
@@ -57,7 +57,7 @@
 - **`B3` プロセス終了コールバック表ポインタ正当性・再圧縮代数（`bionic_atexit_audit`）**：PAC / TBI / MTE を除去した上で 24 バイトのコールバック項目が登録済みコード内にあることと、`ページサイズ / 24` に基づく `recompact()` 規則を検証します。
 - **`B4` メモリマップ・リンカ閉ループと隠蔽イメージ監査（`vma_linker_closure`）**：本物の JIT は `MAP_SHARED` かつ同一 inode の `/memfd:jit*` と対になる必要があります。未登録 ELF、ヘッダ消去 3 セグメント、特殊ラベル付き匿名 TLS ページ、`"/jit-cache"` 幻影パス、`mlock` トランポリン、4 ページダーティ `---p` 罠マップを検出します（`mincore()` + 安全なパイプ読取）。
 - **`B5` コア共有ライブラリのコードセグメント ディスク・メモリ整合性（`core_elf_text_audit`）**：コア `.text`（最大 32MB）をバイト単位で比較します。
-- **`B5` 全シンボルジャンプテーブル・GOT 帰属監査（`full_elf_got_audit`）**：最大 256 ライブラリの `JUMP_SLOT` と `GLOB_DAT`（`STT_FUNC`）を監査し、重要ラッパーの入口を `dladdr` で確認します。
+- **`B5` 全シンボルジャンプテーブル・GOT 帰属監査（`full_elf_got_audit`）**：最大 2,048 ライブラリの `DT_RELA`/`DT_REL` `JUMP_SLOT` と `GLOB_DAT`（`STT_FUNC`）を監査し、重要ラッパーの入口を `dladdr` で確認します。
 - **`B5` プロセス FD・匿名メモリファイル・ソケット環境（`proc_fd_memfd_env`）**：読み取り専用で封印された非 JIT `memfd` と `SO_PEERCRED uid == 0` ソケット（Tier 2）。
 - **`B6` ユーザープロセス優先度システムコール双方向整合性（`user_prio_consistency`）**：非降格 `setpriority(-20)` の双方向比較に加え、`voluntary_ctxt_switches` ロックステップでユーザー空間通知による横取りを識別します——純正では 32 回で増分 `0`、横取り時は `>= 28`（実機 `32/32` 対 `getpid` の `0/0`）。
 - **`B6` 稼働中システムアンカー UID 優先度照会（`live_anchor_prio`）**：必ず稼働しているシステムコンポーネント UID の優先度を照会します。
@@ -95,7 +95,7 @@
 - **`D3` システムプロパティ共有メモリ領域・RO プロパティ改ざん（`prop_area_integrity`）**：`property_info` とディスク `*_property_contexts` の差分、不変 `ro.*` 12 項目の書込回数、列挙後の 150+ `prop_area` 再走査による削除墓標と物理割当の単調性。
 - **`D4` プロセス入口アンカー・カーネルバージョン・チップ ID 整合性（`kernel_entry_anchor`）**：`AT_ENTRY` の 3 ソース一致、`[vdso]` バージョンと `uname()`、コア固定での `MIDR_EL1`。
 - **`D1A` カーネルシステムコール ABI 優先順位・ガードページ検証（`kernel_abi_guard`）**：`PROT_NONE` ガードページと `execveat (281)` で「パス取得が先、フラグ検証が後」の順序を確認します。
-- **`D5` 負長 truncate システムコール境界挙動異常（`abi_truncate_boundary`）**：`__NR_truncate (45)` の負長要求は純正では即座に失敗します。カーネル `< 6.7` / `>= 6.7` の 2 モードで横取り経路の追加ページアクセスを検出します（ゼロ `malloc`）。
+- **`D5` 負長 truncate システムコール境界挙動異常（`abi_truncate_boundary`）**：AArch64 カーネル限定（他 ABI では「利用不可」に降格）。`__NR_truncate (45)` は純正では `user_path()` 前に `-EINVAL` を返します。カーネル `< 6.7`（Tier 1）/ `>= 6.7`（Tier 2）の 2 モードで非同期シグナル安全な子プロセスから追加ページアクセスを検出します（ゼロ `malloc`）。
 - **`D6` ポリシーノード時刻断層・サービスソフトリブート世代（`policy_timestamp_chronometer`）**：`/sys/fs/selinux/enforce` の更新時刻と他のポリシーノード・起動時刻の断層（Tier 1）、`init.svc.zygote` / `surfaceflinger` / `sys.boot_completed` と `statsd` / `tombstoned` のソフトリブート世代比較（Tier 2）。
 
 ---

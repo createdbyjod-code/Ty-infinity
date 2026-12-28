@@ -1,13 +1,13 @@
 <div align="center">
 
-# 🍯 Honeypot Detector (`v2.5.1`)
+# 🍯 Honeypot Detector (`v2.6.0`)
 
 **面向 Android 13–18 无 Root 沙盒的确定性蜜罐探针与系统完整性研究框架**
 
 **简体中文** · [English](README.en.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md)
 
 [![Android](https://img.shields.io/badge/Android-13%E2%80%9318%20(API%2033%E2%80%9338)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://source.android.com/)
-[![Architecture](https://img.shields.io/badge/Arch-ARM64--v8a-0091BD?style=flat-square)](https://developer.android.com/ndk/guides/abis)
+[![Architecture](https://img.shields.io/badge/Arch-ARM64%20%C2%B7%20ARM32%20%C2%B7%20x86__64-0091BD?style=flat-square)](https://developer.android.com/ndk/guides/abis)
 [![Page Size](https://img.shields.io/badge/Page%20Size-4KB%20%2F%2016KB%20Aligned-6750A4?style=flat-square)](https://developer.android.com/guide/practices/page-sizes)
 [![Sandbox](https://img.shields.io/badge/Sandbox-Non--Root%20%C2%B7%20Seccomp%3D2-0B57D0?style=flat-square)](#一整体架构与零污染流水线)
 [![UI](https://img.shields.io/badge/UI-Material%203%20Expressive%20%C2%B7%20EN%2FZH%20%C2%B7%20DayNight-D97706?style=flat-square)](#三客户端体验与结构化分析报告)
@@ -30,14 +30,14 @@
 - **零特权沙盒边界**：只运行在普通应用沙盒中（无 Root、无特殊权限），全部 53 项检测离线完成；联网权限仅用于设置页手动检查更新（强制 HTTPS、仅允许 GitHub 域名、64KB 上限）。兼容 Android 13–18、4KB / 16KB 页大小与 ARMv8–v9。
 - **确定性「蜜罐」不变量**：不依赖粗放黑名单或高噪声全局计时；每项检测都基于系统原生行为中「不可能出现」的矛盾点与经自校准的确定性通道设计。53 项检测的标题全部采用中性的异常描述（如「挂载拓扑、挂载间隙与叠加挂载异常」），不绑定任何具体工具名称。
 - **完整取证，结论可追溯**：每项检测都输出结论摘要、核心证据串与全部原始采样字段（`rawEvidence`），便于复核与二次分析。
-- **离线证书链与硬件密钥校验**：内置 Google 官方硬件根证书（2016–2026，含后量子根）与 1,822 条官方吊销记录离线快照；集成官方 SOTER SDK 校验生物认证硬件密钥；将启动状态细分为「原生绿 / 伪装绿 / 强制橙」等 6 种。
+- **离线证书链与硬件密钥校验**：内置 Google 官方硬件根证书（2016–2026，含后量子根）与 1,828 条官方吊销记录离线快照；集成官方 SOTER SDK 校验生物认证硬件密钥；将启动状态细分为「原生绿 / 自签黄 / 伪装绿 / 强制橙」等状态并安全处理离线纯 RKP 降级。
 - **现代 Material 3 Expressive 客户端**：卡片默认折叠、展开即见完整取证；跟随系统中英双语、三档深浅色与动态取色；一键导出结构化 `.md` 分析报告。
 
 ---
 
 ## 一、整体架构与零污染流水线
 
-多项检测如果随意混跑，会互相干扰（例如提前 `fork()` 会改变内存页状态、提前加载库会改变链接器状态、并发占用硬件密钥槽位会互相驱逐）。因此 `v2.5.1` 将全部检测按副作用大小排成 6 个阶段：前两阶段先「冻结现场」只读采样，后续阶段再逐步执行有副作用的检测，并把会改变进程状态的操作放进一次性子进程或独立进程中完成。
+多项检测如果随意混跑，会互相干扰（例如提前 `fork()` 会改变内存页状态、提前加载库会改变链接器状态、并发占用硬件密钥槽位会互相驱逐）。因此 `v2.6.0` 将全部检测按副作用大小排成 6 个阶段：前两阶段先「冻结现场」只读采样，后续阶段再逐步执行有副作用的检测，并把会改变进程状态的操作放进一次性子进程或独立进程中完成。
 
 ```mermaid
 flowchart TD

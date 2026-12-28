@@ -1,5 +1,6 @@
 package com.scdetector.app
 
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -221,7 +222,9 @@ object SoterProtocolProbes {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private object Api29BiometricHelper {
+        // Callers MUST verify hasBiometricPermission(appCtx) == true before calling.
         @DoNotInline
+        @SuppressLint("MissingPermission")
         fun canAuthenticate(appCtx: Context): Boolean {
             val bm = appCtx.getSystemService(BiometricManager::class.java) ?: return false
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

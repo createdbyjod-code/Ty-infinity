@@ -24,7 +24,7 @@
 - **DuckDetector / NativeTest / Momo / Holmes / ApplistDetector 等社群公開討論**：借鏡 `DirtySepolicy`（`AppZygote` `selinuxfs`）、`__NR_truncate` 頁行為、`SettingsProvider` 跨通道一致與多系統服務套件可見性交叉校驗。
 - **`reveny/Android-Native-Root-Detector` 公開 Issue**：借鏡 OPLUS ColorOS `/system_ext/*/oplusex/*`、`/product/*` `overlay-overlay` 與 `/mnt/opex` 合法掛載案例，提煉出四條件只讀 `overlay` 結構白名單。
 - **`vvb2060/KeyAttestation` 與 `eltavine/Duck-Detector-Refactoring` 公開倉庫與 Issue**：借鏡小米 `-74`、國行天璣未預置 RKP StrongBox、聯發科 KeyMint 3.0 `K_attest` 模板特異行為、三星 Knox / 華為無 GMS 根差異、RKP `OID .30` 與 Google 舊根 `f92009e853b6b045` 過期豁免。
-- **Google 官方 Key Attestation 吊銷清單（`https://android.googleapis.com/attestation/status`）與 API 36 `KeyStoreManager` 規範**：內建 `assets/attestation_status_snapshot.json`（1,822 筆）與 `getSupplementaryAttestationInfo(MODULE_HASH)` 校驗。
+- **Google 官方 Key Attestation 吊銷清單（`https://android.googleapis.com/attestation/status`）與 API 36 `KeyStoreManager` 規範**：內建 `assets/attestation_status_snapshot.json`（1,828 筆）與 `getSupplementaryAttestationInfo(MODULE_HASH)` 校驗。
 - **社群貢獻與 Issue 提案致謝**：感謝 **[@QiuVQ67](https://github.com/QiuVQ67)** 於 [Issue #2](https://github.com/mingzun09/Honeypot-Detector/issues/2) 提出並詳盡分析 Oplus/ColorOS `Settings.Secure.debug_package` 零權限側載套件記錄通道，已於 `v2.5.0` 整合至 `[B16]` 探針。
 
 ---

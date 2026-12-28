@@ -105,17 +105,38 @@ void hb_probe_c3_erofs_dirent(hb_ctx_t *ctx) {
                w->c3_nlink_mismatch_hits + w->c3_dino_mismatch_hits + w->c3_dpath_leak_hits +
                w->c3_erofs_acct_hits + w->c3_dirent_enoent_hits;
 
-    char raw[640] = "";
+    const char *dialect_str = "none";
+    if (w->c3_erofs_modern_dirs > 0 && w->c3_erofs_legacy_dirs > 0) {
+        dialect_str = "mixed_anomaly";
+    } else if (w->c3_erofs_modern_dirs > 0) {
+        dialect_str = "per_entry_12";
+    } else if (w->c3_erofs_legacy_dirs > 0) {
+        dialect_str = "block_base_legacy";
+    }
+
+    char sample_doff_str[96] = "";
+    size_t sp = 0;
+    for (int i = 0; i < w->c3_sample_doff_cnt && i < 4; i++) {
+        int n = snprintf(sample_doff_str + sp, sizeof(sample_doff_str) - sp,
+                         "%s%llu", i ? "," : "", (unsigned long long)w->c3_sample_doff[i]);
+        if (n > 0 && sp + (size_t)n < sizeof(sample_doff_str)) sp += (size_t)n;
+    }
+
+    char raw[1024] = "";
     if (ctx->opts.flags & HB_OPT_RAW_EVIDENCE) {
         snprintf(raw, sizeof(raw),
                  "{\"roDirs\":%d,\"cursorSigHits\":%d,\"doffOobHits\":%d,\"lexOrderHits\":%d,"
                  "\"nlinkMismatchHits\":%d,\"dinoMismatchHits\":%d,\"dpathLeakHits\":%d,"
-                 "\"erofsAcctHits\":%d,\"direntEnoentHits\":%d,\"soterAppDirAnom\":%s}",
+                 "\"erofsAcctHits\":%d,\"direntEnoentHits\":%d,\"soterAppDirAnom\":%s,"
+                 "\"kernelMajor\":%d,\"kernelMinor\":%d,\"erofsDoffDialect\":\"%s\","
+                 "\"erofsModernDirs\":%d,\"erofsLegacyDirs\":%d,\"sampleDoff\":\"%s\"}",
                  w->total_dirs, w->c3_cursor_sig_hits, w->c3_doff_oob_hits,
                  w->c3_lex_order_hits, w->c3_nlink_mismatch_hits,
                  w->c3_dino_mismatch_hits, w->c3_dpath_leak_hits,
                  w->c3_erofs_acct_hits, w->c3_dirent_enoent_hits,
-                 w->c3_soter_app_dir_anom ? "true" : "false");
+                 w->c3_soter_app_dir_anom ? "true" : "false",
+                 ctx->snap.kernel_major, ctx->snap.kernel_minor, dialect_str,
+                 w->c3_erofs_modern_dirs, w->c3_erofs_legacy_dirs, sample_doff_str);
     }
 
     uint64_t dur = hb_monotonic_us() - t0;
@@ -132,14 +153,17 @@ void hb_probe_c3_erofs_dirent(hb_ctx_t *ctx) {
                           sum, w->c3_first_ev, raw[0] ? raw : NULL);
     } else {
         char sum[220];
+        char clean_ev[220];
         snprintf(sum, sizeof(sum),
                  "EROFS dirent invariants & O_PATH d_path intact across %d dirs / %d files",
                  w->total_dirs, w->total_files);
+        snprintf(clean_ev, sizeof(clean_ev),
+                 "d_off bounds (%s, modern=%d, legacy=%d), ASCII lex order, st_nlink==2+subdirs, d_ino==stx_ino & d_path OK",
+                 dialect_str, w->c3_erofs_modern_dirs, w->c3_erofs_legacy_dirs);
         hb_add_finding_ex(rep, "C3", "ksu_erofs_dirent", "ksu_vfs",
                           "只读目录物理布局与真实路径异常",
                           1, 0, 1, HB_ISO_IN_PROC, dur, HB_VERDICT_CLEAN, sum,
-                          "d_off bounds, ASCII lex order, st_nlink==2+subdirs, d_ino==stx_ino & d_path OK",
-                          raw[0] ? raw : NULL);
+                          clean_ev, raw[0] ? raw : NULL);
     }
 }
 

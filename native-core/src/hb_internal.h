@@ -252,9 +252,14 @@ typedef struct {
     int c3_nlink_mismatch_hits;
     int c3_dino_mismatch_hits;
     int c3_dpath_leak_hits;
-    int c3_erofs_acct_hits;   /* V1: I1 final d_off!=st_size, I2 +12 step/blk-head, I3 tail byte closure */
+    int c3_erofs_acct_hits;   /* V1: I1 final d_off!=st_size, I2 dual-dialect step/blk-head, I3 tail byte closure */
     int c3_dirent_enoent_hits;/* RO EROFS getdents64 entry returned -ENOENT on immediate statx(NOFOLLOW) */
     int c3_soter_app_dir_anom;/* Directional flag: /system_ext/app or system app dirs hit V1/nlink/enoent hiding */
+    int c3_erofs_modern_dirs; /* EROFS dirs using Linux 6.0+ per-entry +12 d_off (commit ecce9212d0fd) */
+    int c3_erofs_legacy_dirs; /* EROFS dirs using pre-6.0 block-granularity d_off (4.19 backport / 5.4-5.19) */
+    uint64_t c3_sample_doff[4];
+    int c3_sample_doff_cnt;
+    char c3_erofs_legacy_first_dir[160];
     char c3_first_ev[340];
 
     /* C5: Hidden mount / statx mnt_id / starburst / MOUNT_ROOT */

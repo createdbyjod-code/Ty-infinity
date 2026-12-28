@@ -15,7 +15,7 @@
    - 來源：`platform/frameworks/base`、`platform/bionic`、`platform/system/security/keystore2`、`platform/system/keymint`、`platform/system/sepolicy`、`platform/system/core/init`
    - 借鏡內容：`PackageInstallerSession.java`（`MODE_INHERIT_EXISTING` 提交前校驗邊界）、`atexit.cpp` 24B 條目佈局與 `g_pg / 24` 重壓實閾值、`LinkerBlockAllocator`、`/dev/__properties__/property_info` 二進位結構與 `prop_info::serial` 位域、`SECCOMP_ALLOWLIST` 邊界、`private/app_zygote.te` 與 Stable AIDL 元事務編碼（`0x00ffffff` / `0x00fffffe`）。
 3. **Linux Kernel 5.10–6.18+（含 Android GKI）子系統原始碼**
-   - 借鏡內容：`fs/erofs/{inode,dir}.c`（含 `sizeof(struct erofs_dirent) == 12` 位元組閉合）、`kernel/seccomp.c`（`SECCOMP_RET_USER_NOTIF` `wait_for_completion_interruptible` 觸發 `nvcsw++`）、`fs/stat.c`（`STATX_ATTR_MOUNT_ROOT = 0x2000` 與 Linux 6.8+ `STATX_MNT_ID_UNIQUE = 0x4000`）、`fs/f2fs/file.c`、`fs/namei.c`（`do_renameat2` `-EXDEV` 先於 `-EROFS`）、`fs/exec.c`、`fs/proc/task_mmu.c`、`fs/notify/{fdinfo,inotify/inotify_user}.c`（`sdev = (major << 20) | minor` 與 `fhandle-bytes`）、`kernel/cgroup/cgroup.c`、`security/selinux/{selinuxfs,status}.c` 與 `mm/shmem.c`。
+   - 借鏡內容：`fs/erofs/{inode,dir}.c`（含 `sizeof(struct erofs_dirent) == 12` 尾塊位元組閉合，以及 Linux 6.0+ `ecce9212d0fd` 逐項 `ctx->pos += 12` 與舊版 4.19 回移／5.4–5.19 塊粒度 `ctx->pos` 雙語意相容）、`kernel/seccomp.c`（`SECCOMP_RET_USER_NOTIF` `wait_for_completion_interruptible` 觸發 `nvcsw++`）、`fs/stat.c`（`STATX_ATTR_MOUNT_ROOT = 0x2000` 與 Linux 6.8+ `STATX_MNT_ID_UNIQUE = 0x4000`）、`fs/f2fs/file.c`、`fs/namei.c`（`do_renameat2` `-EXDEV` 先於 `-EROFS`）、`fs/exec.c`、`fs/proc/task_mmu.c`、`fs/notify/{fdinfo,inotify/inotify_user}.c`（`sdev = (major << 20) | minor` 與 `fhandle-bytes`）、`kernel/cgroup/cgroup.c`、`security/selinux/{selinuxfs,status}.c` 與 `mm/shmem.c`。
 
 ---
 

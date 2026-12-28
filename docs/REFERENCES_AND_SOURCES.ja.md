@@ -15,7 +15,7 @@
    - 出典：`platform/frameworks/base`、`platform/bionic`、`platform/system/security/keystore2`、`platform/system/keymint`、`platform/system/sepolicy`、`platform/system/core/init`
    - 参照内容：`PackageInstallerSession.java`（`MODE_INHERIT_EXISTING` コミット前検証境界）、`atexit.cpp` 24B エントリと `g_pg / 24` 再圧縮閾値、`LinkerBlockAllocator`、`/dev/__properties__/property_info` バイナリ構造と `prop_info::serial` ビット配置、`SECCOMP_ALLOWLIST` 境界、`private/app_zygote.te`、Stable AIDL メタコード（`0x00ffffff` / `0x00fffffe`）。
 3. **Linux Kernel 5.10–6.18+（Android GKI 含む）サブシステムソース**
-   - 参照内容：`fs/erofs/{inode,dir}.c`（`sizeof(struct erofs_dirent) == 12` バイト閉合含む）、`kernel/seccomp.c`（`SECCOMP_RET_USER_NOTIF` `wait_for_completion_interruptible` による `nvcsw++`）、`fs/stat.c`（`STATX_ATTR_MOUNT_ROOT = 0x2000`・Linux 6.8+ `STATX_MNT_ID_UNIQUE = 0x4000`）、`fs/f2fs/file.c`、`fs/namei.c`（`do_renameat2` `-EXDEV` 優先序）、`fs/exec.c`、`fs/proc/task_mmu.c`、`fs/notify/{fdinfo,inotify/inotify_user}.c`（`sdev = (major << 20) | minor`・`fhandle-bytes`）、`kernel/cgroup/cgroup.c`、`security/selinux/{selinuxfs,status}.c`、`mm/shmem.c`。
+   - 参照内容：`fs/erofs/{inode,dir}.c`（`sizeof(struct erofs_dirent) == 12` 末尾ブロックバイト閉合および Linux 6.0+ `ecce9212d0fd` エントリ単位 `ctx->pos += 12` と 4.19 バックポート／5.4–5.19 ブロック粒度 `ctx->pos` の二重互換を含む）、`kernel/seccomp.c`（`SECCOMP_RET_USER_NOTIF` `wait_for_completion_interruptible` による `nvcsw++`）、`fs/stat.c`（`STATX_ATTR_MOUNT_ROOT = 0x2000`・Linux 6.8+ `STATX_MNT_ID_UNIQUE = 0x4000`）、`fs/f2fs/file.c`、`fs/namei.c`（`do_renameat2` `-EXDEV` 優先序）、`fs/exec.c`、`fs/proc/task_mmu.c`、`fs/notify/{fdinfo,inotify/inotify_user}.c`（`sdev = (major << 20) | minor`・`fhandle-bytes`）、`kernel/cgroup/cgroup.c`、`security/selinux/{selinuxfs,status}.c`、`mm/shmem.c`。
 
 ---
 

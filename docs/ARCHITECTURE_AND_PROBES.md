@@ -17,7 +17,7 @@
 3. 对自身 UID 调用 `setpriority(PRIO_USER, my_uid, +10)` 会永久降低本进程调度优先级（改传 `-20` 可在 `find_user()` 之后因权限不足返回 `-EACCES`，达到零副作用的等效观测）；
 4. 并发 `Signature.initSign()` 的硬件槽位压测若先于常规密钥证明运行，会触发安全芯片 LRU 驱逐，干扰正常密钥操作。
 
-因此 `v2.5.0` 在 [hb_engine.c](../native-core/src/hb_engine.c)、[hb_snapshot.c](../native-core/src/hb_snapshot.c) 与 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中强制实施以下拓扑序：Phase 0–1 先冻结现场，再由 `HoneypotViewModel` 并发扇出独立的 Binder / 隔离进程引擎，兼顾零自污染与 50%–70% 提速。
+因此 `v2.5.1` 在 [hb_engine.c](../native-core/src/hb_engine.c)、[hb_snapshot.c](../native-core/src/hb_snapshot.c) 与 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中强制实施以下拓扑序：Phase 0–1 先冻结现场，再由 `HoneypotViewModel` 并发扇出独立的 Binder / 隔离进程引擎，兼顾零自污染与 50%–70% 提速。
 
 | 阶段 | 模式 | 执行内容与隔离机制 | 消费的检测项 |
 | :--- | :--- | :--- | :--- |
@@ -143,7 +143,7 @@
 - **`C2` 隔离子进程只读映射与写权限异常（`vfs_ro_mmap_w_ok`）**：在一次性子进程内对抽样只读文件校验 `faccessat(W_OK)` 必返 `-EROFS`（被重定向到可写分区时为 `-EACCES`），并比对映射后 `/proc/self/maps` 的 `(dev, ino, path)`、`mincore`、`fstatfs` 与 `security.selinux` 双路径一致（放行三星 `security.five` / `proca`）。
 - **`C3` 只读目录物理布局与真实路径异常（`vfs_ro_dirent`）**
   - 在非叠加的纯 EROFS 目录上核验 `d_off` 上界与高位游标签名、严格 ASCII 字典序、`st_nlink == 2 + 子目录数`（扩展覆盖只读 EXT4）、`d_ino == stx_ino` 与 `O_PATH` 反查路径。
-  - **目录字节账本**（O(1) 内存）：`I1` 终偏移 `== st_size`；`I2` 块内严格 `+12` 字节步进、跨块首偏移归零；`I3` 非块对齐尾块 `12 × n + Σlen(name) == tail_len`。任何目录项被过滤都会破坏账本，即使 `st_size` / `st_nlink` 被伪造也能发现。
+  - **目录字节账本**（O(1) 内存）：`I1` 终偏移 `== st_size`；`I2` 双语义校验（兼容 Linux 6.0+ 逐项 `+12` 与旧版 4.19 回移 / 5.4–5.19 块粒度 `d_off` 及跨 `getdents64` 批次偏移闭合，要求跨块首偏移归零、跨块连续且全机目录方言一致、Linux `>= 6.0` 不得退回旧语义）；`I3` 非块对齐尾块 `12 × n + Σlen(name) == tail_len`。任何目录项被过滤都会破坏账本，即使 `st_size` / `st_nlink` 被伪造也能发现。
   - 不可变只读 EROFS 上，`getdents64` 已列出的目录项若 `statx(AT_SYMLINK_NOFOLLOW)` 却返回 `-ENOENT`，即为查找路径被隐藏（SELinux 拒绝只会返回 `-EACCES`）。
   - 绕过 `subdirs[32]` 截断对高危目录定点核验（含 SAR 合并分区的 `/system_ext/app` 兜底），并输出 `soterAppDirAnom` 供 `A11` 联合判定。
 - **`C4` 跨挂载点重命名边界与临时骨架目录异常（`vfs_rename_boundary`）**：利用 `Seccomp` 白名单放行的 `__NR_renameat2 (276)` 对只读父子目录做零副作用探测——同一挂载恒返 `-EROFS`，隐藏子挂载返回 `-EXDEV`（`do_renameat2` 中 `-EXDEV` 判定早于 `-EROFS`）；并检查 `tmpfs` 骨架目录与外部存储 `Android/{data,obb}` 隔离（豁免 GrapheneOS / CalyxOS）。

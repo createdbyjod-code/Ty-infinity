@@ -1055,9 +1055,13 @@ static void hb_walk_ro_dir(
     uint64_t erofs_prev_doff = 0;
     uint64_t erofs_active_blk = 0;
     uint64_t erofs_last_blk_bytes = 0;
+    uint64_t erofs_blk_ent_cnt = 0;
+    int erofs_dialect = 0; /* 0=undetermined, 1=per_entry_12 (Linux 6.0+), 2=block_base_legacy (pre-6.0) */
     int erofs_i2_gaps = 0;
     int erofs_i2_bhead = 0;
     int erofs_special_eof = 0;
+    uint64_t dir_sample_doff[4] = {0, 0, 0, 0};
+    int dir_sample_doff_cnt = 0;
     char erofs_gap_ev[160] = "";
 
     /* Track distinct mnt_ids inside this directory for Magic Mount starburst detection */
@@ -1077,38 +1081,88 @@ static void hb_walk_ro_dir(
         if (nread < 0) break;
 
         long pos = 0;
+        int in_batch_idx = 0;
         while (pos < nread) {
             const hb_dirent64_t *de = (const hb_dirent64_t *)(dbuf + pos);
             if (de->d_reclen == 0 || pos + de->d_reclen > nread) break;
             pos += de->d_reclen;
             int ent_idx = total_entries++;
+            int batch_idx = in_batch_idx++;
 
             if (dir_is_erofs) {
                 uint64_t cur_pos = (ent_idx == 0) ? 0ULL : erofs_prev_doff;
                 uint64_t cur_doff = (uint64_t)de->d_off;
+                if (dir_sample_doff_cnt < 4) {
+                    dir_sample_doff[dir_sample_doff_cnt++] = cur_doff;
+                }
                 if (cur_doff == 0x7fffffffffffffffULL || cur_doff == 0xffffffffffffffffULL) {
                     erofs_special_eof = 1;
                 }
                 if (ent_idx > 0 && !erofs_special_eof) {
                     uint64_t pb = erofs_prev_pos / erofs_bsz;
                     uint64_t cb = cur_pos / erofs_bsz;
+                    /* Determine EROFS d_off dialect on entry 1 (immediately after '.'):
+                     * - Linux 6.0+ (commit ecce9212d0fd, and backported GKI 5.10/5.15): d_off('.') == 12
+                     * - Pre-6.0 legacy EROFS (4.19 backports, 5.4, unpatched 5.10/5.15): d_off('.') == 0 */
+                    if (ent_idx == 1 && erofs_dialect == 0 && cb == pb) {
+                        if (cur_pos == 12ULL) {
+                            erofs_dialect = 1;
+                        } else if (cur_pos == 0ULL) {
+                            erofs_dialect = 2;
+                        } else {
+                            erofs_dialect = 1; /* Unexpected initial step -> flag under modern rules */
+                        }
+                    }
                     if (cur_pos < erofs_prev_pos) {
                         erofs_i2_gaps++;
+                        if (erofs_gap_ev[0] == '\0') {
+                            snprintf(erofs_gap_ev, sizeof(erofs_gap_ev),
+                                     "back_pos=%llu<%llu before '%s'",
+                                     (unsigned long long)cur_pos, (unsigned long long)erofs_prev_pos, de->d_name);
+                        }
                     } else if (cb == pb) {
-                        if (cur_pos - erofs_prev_pos != 12ULL) {
+                        uint64_t step = cur_pos - erofs_prev_pos;
+                        if (erofs_dialect == 2) {
+                            /* Legacy block-granularity EROFS:
+                             * - Same getdents64 batch: ctx->pos stays at batch start (step == 0).
+                             * - Across getdents64 buffer-full refill (batch_idx == 0): erofs_readdir saves
+                             *   ctx->pos = blknr_to_addr(cb) + ofs where ofs == erofs_blk_ent_cnt * 12. */
+                            uint64_t expected_refill = cb * erofs_bsz + erofs_blk_ent_cnt * 12ULL;
+                            int ok_legacy = (step == 0ULL) ||
+                                            (batch_idx == 0 && cur_pos == expected_refill);
+                            if (!ok_legacy) {
+                                erofs_i2_gaps++;
+                                if (erofs_gap_ev[0] == '\0') {
+                                    snprintf(erofs_gap_ev, sizeof(erofs_gap_ev),
+                                             "legacy_step=%llu(bidx=%d,pos=%llu,exp=%llu) before '%s'",
+                                             (unsigned long long)step, batch_idx,
+                                             (unsigned long long)cur_pos,
+                                             (unsigned long long)expected_refill, de->d_name);
+                                }
+                            }
+                        } else if (step != 12ULL) {
                             erofs_i2_gaps++;
                             if (erofs_gap_ev[0] == '\0') {
                                 snprintf(erofs_gap_ev, sizeof(erofs_gap_ev),
                                          "step=%llu before '%s'",
-                                         (unsigned long long)(cur_pos - erofs_prev_pos), de->d_name);
+                                         (unsigned long long)step, de->d_name);
                             }
                         }
-                    } else if ((cur_pos % erofs_bsz) != 0ULL) {
-                        erofs_i2_bhead++;
-                        if (erofs_gap_ev[0] == '\0') {
-                            snprintf(erofs_gap_ev, sizeof(erofs_gap_ev),
-                                     "blk_head_off=%llu before '%s'",
-                                     (unsigned long long)(cur_pos % erofs_bsz), de->d_name);
+                    } else {
+                        if ((cur_pos % erofs_bsz) != 0ULL) {
+                            erofs_i2_bhead++;
+                            if (erofs_gap_ev[0] == '\0') {
+                                snprintf(erofs_gap_ev, sizeof(erofs_gap_ev),
+                                         "blk_head_off=%llu before '%s'",
+                                         (unsigned long long)(cur_pos % erofs_bsz), de->d_name);
+                            }
+                        } else if (cb != pb + 1ULL) {
+                            erofs_i2_gaps++;
+                            if (erofs_gap_ev[0] == '\0') {
+                                snprintf(erofs_gap_ev, sizeof(erofs_gap_ev),
+                                         "blk_skip=%llu->%llu before '%s'",
+                                         (unsigned long long)pb, (unsigned long long)cb, de->d_name);
+                            }
                         }
                     }
                 }
@@ -1116,8 +1170,10 @@ static void hb_walk_ro_dir(
                 if (ent_idx == 0 || cur_blk != erofs_active_blk) {
                     erofs_active_blk = cur_blk;
                     erofs_last_blk_bytes = 0;
+                    erofs_blk_ent_cnt = 0;
                 }
                 erofs_last_blk_bytes += 12ULL + (uint64_t)strlen(de->d_name);
+                erofs_blk_ent_cnt++;
                 erofs_prev_pos = cur_pos;
                 erofs_prev_doff = cur_doff;
             }
@@ -1550,9 +1606,27 @@ static void hb_walk_ro_dir(
         }
         /* V1 EROFS dirent byte accounting (resists sus_kstat size/nlink spoofing):
          * I1: final d_off == stx_size
-         * I2: +12 intra-block step & block head at offset 0
+         * I2: dual-dialect (+12 per-entry on Linux 6.0+/ecce9212d0fd; block-base + exact refill on pre-6.0),
+         *     plus block-head alignment & contiguous block progression
          * I3: non-block-aligned tail byte closure 12*n + sum(namelen) == final_off - last_blk_start */
         if (dir_is_erofs && total_entries > 0 && !erofs_special_eof && dstx.stx_size > 0) {
+            if (dir_sample_doff_cnt > w->c3_sample_doff_cnt) {
+                for (int si = 0; si < dir_sample_doff_cnt && si < 4; si++) {
+                    w->c3_sample_doff[si] = dir_sample_doff[si];
+                }
+                w->c3_sample_doff_cnt = dir_sample_doff_cnt;
+            }
+            if (total_entries >= 2) {
+                if (erofs_dialect == 1) {
+                    w->c3_erofs_modern_dirs++;
+                } else if (erofs_dialect == 2) {
+                    w->c3_erofs_legacy_dirs++;
+                    if (w->c3_erofs_legacy_first_dir[0] == '\0') {
+                        snprintf(w->c3_erofs_legacy_first_dir, sizeof(w->c3_erofs_legacy_first_dir),
+                                 "%s", dir_path);
+                    }
+                }
+            }
             uint64_t final_off = erofs_prev_doff;
             int i1_bad = (final_off != dstx.stx_size);
             int i2_bad = (erofs_i2_gaps > 0 || erofs_i2_bhead > 0);
@@ -1574,9 +1648,10 @@ static void hb_walk_ro_dir(
                 if (is_soter_parent_dir) w->c3_soter_app_dir_anom = 1;
                 if (w->c3_first_ev[0] == '\0') {
                     long est_namelen = (hidden_bytes > 12) ? (long)(hidden_bytes - 12) : -1;
+                    const char *dmode = (erofs_dialect == 2) ? "blk" : "12";
                     snprintf(w->c3_first_ev, sizeof(w->c3_first_ev),
-                             "dir %s: EROFS V1 acct I1=%d(fin=%llu,sz=%llu) I2=%d(g=%d,bh=%d%s%s) I3=%d(hidB=%lld,estName=%ld)",
-                             dir_path, !i1_bad, (unsigned long long)final_off, (unsigned long long)dstx.stx_size,
+                             "dir %s: EROFS V1(%s) acct I1=%d(fin=%llu,sz=%llu) I2=%d(g=%d,bh=%d%s%s) I3=%d(hidB=%lld,estName=%ld)",
+                             dir_path, dmode, !i1_bad, (unsigned long long)final_off, (unsigned long long)dstx.stx_size,
                              !i2_bad, erofs_i2_gaps, erofs_i2_bhead,
                              erofs_gap_ev[0] ? ":" : "", erofs_gap_ev,
                              !i3_bad, (long long)hidden_bytes, est_namelen);
@@ -1730,6 +1805,30 @@ void hb_vfs_walk_init(hb_ctx_t *ctx) {
     }
 
     hb_walk_ro_hotspots(ctx);
+
+    /* C3 cross-directory EROFS d_off dialect consistency guard:
+     * A real kernel compiles one fs/erofs/dir.c implementation across all EROFS dirs.
+     * - Mixed dialects (both per-entry +12 and legacy block-base) indicate per-dir getdents64 tampering
+     *   (resists uname version_spoof).
+     * - Legacy block-base dialect on Linux >= 6.0 contradicts upstream commit ecce9212d0fd (merged in v6.0). */
+    if (ctx->vfs.c3_erofs_modern_dirs > 0 && ctx->vfs.c3_erofs_legacy_dirs > 0) {
+        ctx->vfs.c3_erofs_acct_hits++;
+        if (ctx->vfs.c3_first_ev[0] == '\0') {
+            snprintf(ctx->vfs.c3_first_ev, sizeof(ctx->vfs.c3_first_ev),
+                     "mixed EROFS d_off dialects: modern(+12)=%d legacy(blk)=%d (legacy sample: %s)",
+                     ctx->vfs.c3_erofs_modern_dirs, ctx->vfs.c3_erofs_legacy_dirs,
+                     ctx->vfs.c3_erofs_legacy_first_dir[0] ? ctx->vfs.c3_erofs_legacy_first_dir : "?");
+        }
+    } else if (ctx->vfs.c3_erofs_legacy_dirs > 0 && ctx->snap.kernel_major >= 6) {
+        ctx->vfs.c3_erofs_acct_hits++;
+        if (ctx->vfs.c3_first_ev[0] == '\0') {
+            snprintf(ctx->vfs.c3_first_ev, sizeof(ctx->vfs.c3_first_ev),
+                     "legacy block-base EROFS d_off (%d dirs, sample: %s) on Linux %d.%d (>=6.0 expects +12)",
+                     ctx->vfs.c3_erofs_legacy_dirs,
+                     ctx->vfs.c3_erofs_legacy_first_dir[0] ? ctx->vfs.c3_erofs_legacy_first_dir : "?",
+                     ctx->snap.kernel_major, ctx->snap.kernel_minor);
+        }
+    }
 
     if (ctx->rep) {
         ctx->rep->ro_files_scanned    = ctx->vfs.total_files;

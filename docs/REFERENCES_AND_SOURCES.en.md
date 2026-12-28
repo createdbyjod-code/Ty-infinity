@@ -24,7 +24,7 @@
      - `private/app_zygote.te` (`u:r:app_zygote:s0` `selinuxfs` `check_context`/`compute_av` permissions) and Stable AIDL meta-transaction codes (`0x00ffffff` / `0x00fffffe`).
 3. **Linux Kernel 5.10–6.18+ (incl. Android GKI) Subsystem Sources**
    - Referenced elements:
-     - `fs/erofs/inode.c` & `fs/erofs/dir.c` (Linux 5.3+ `STATX_ATTR_IMMUTABLE | STATX_ATTR_COMPRESSED = 0x14`, absence of `STATX_BTIME`, ASCII lexicographical directory order, `sizeof(struct erofs_dirent) == 12` intra-block step & non-aligned tail byte closure, and `ztailpacking` effect on `st_blocks`);
+     - `fs/erofs/inode.c` & `fs/erofs/dir.c` (Linux 5.3+ `STATX_ATTR_IMMUTABLE | STATX_ATTR_COMPRESSED = 0x14`, absence of `STATX_BTIME`, ASCII lexicographical directory order, `sizeof(struct erofs_dirent) == 12` on-disk entry layout & non-aligned tail byte closure, `ztailpacking` effect on `st_blocks`, and dual-dialect `d_off` compatibility between Linux 6.0+ per-entry `ctx->pos += 12` from commit `ecce9212d0fd` and pre-6.0 / 4.19-backport block-granularity `ctx->pos`);
      - `kernel/seccomp.c` (`SECCOMP_RET_USER_NOTIF` unconditionally blocking in `wait_for_completion_interruptible()`, incrementing `current->nvcsw` 1:1 per trapped call in contrast to non-sleeping native `sys_getpriority`/`sys_setpriority`);
      - `fs/stat.c` (Linux 5.8+ `vfs_statx_path` adding `STATX_ATTR_MOUNT_ROOT = 0x2000` yielding `0x2014` on EROFS; Linux 6.8+ `STATX_MNT_ID_UNIQUE = 0x4000`);
      - `fs/f2fs/file.c` (`stx_attributes_mask = 0x100874`, `STATX_ATTR_ENCRYPTED`, and `crtime`);

@@ -24,7 +24,7 @@
      - `private/app_zygote.te`（`u:r:app_zygote:s0` 对 `selinuxfs` `check_context`/`compute_av` 的策略定义）与 Stable AIDL 元事务编码（`0x00ffffff` / `0x00fffffe`）。
 3. **Linux Kernel 5.10–6.18+（含 Android GKI）子系统源码**
    - 借鉴内容：
-     - `fs/erofs/inode.c` & `fs/erofs/dir.c`（Linux 5.3+ `STATX_ATTR_IMMUTABLE | STATX_ATTR_COMPRESSED = 0x14`、无 `STATX_BTIME`、目录块 ASCII 字典序、`sizeof(struct erofs_dirent) == 12` 物理步进与非对齐尾块字节闭合不变量、`ztailpacking` 对 `st_blocks` 的影响）；
+     - `fs/erofs/inode.c` & `fs/erofs/dir.c`（Linux 5.3+ `STATX_ATTR_IMMUTABLE | STATX_ATTR_COMPRESSED = 0x14`、无 `STATX_BTIME`、目录块 ASCII 字典序、`sizeof(struct erofs_dirent) == 12` 磁盘条目布局与非对齐尾块字节闭合不变量、`ztailpacking` 对 `st_blocks` 的影响；以及 Linux 6.0 commit `ecce9212d0fd` 引入的逐项 `ctx->pos += 12` 语义与旧版 4.19 回移 / 5.4–5.19 块粒度 `ctx->pos` 语义双兼容）；
      - `kernel/seccomp.c`（`SECCOMP_RET_USER_NOTIF` 经 `wait_for_completion_interruptible()` 调度休眠必增 `current->nvcsw` 主动上下文切换计数，与原生非阻塞 `sys_getpriority`/`sys_setpriority` 形成 1:1 锁步对比）；
      - `fs/stat.c`（Linux 5.8+ `vfs_statx_path` 自动叠加 `STATX_ATTR_MOUNT_ROOT = 0x2000` 使 EROFS 实际 `stx_attributes_mask == 0x2014`；Linux 6.8+ `STATX_MNT_ID_UNIQUE = 0x4000`）；
      - `fs/f2fs/file.c`（`stx_attributes_mask = 0x100874`、`STATX_ATTR_ENCRYPTED` 与 `crtime`）；

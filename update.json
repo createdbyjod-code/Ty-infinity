@@ -1,24 +1,24 @@
 {
-  "version": "2.5.0",
-  "versionCode": 251,
-  "tag": "v2.5.0",
+  "version": "2.5.1",
+  "versionCode": 252,
+  "tag": "v2.5.1",
   "releaseDate": "2026-12-28",
   "minSdk": 28,
   "abi": "arm64-v8a",
-  "apkName": "HoneypotDetector-v2.5.0-arm64-v8a.apk",
-  "apkUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/download/v2.5.0/HoneypotDetector-v2.5.0-arm64-v8a.apk",
-  "releaseUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/tag/v2.5.0",
-  "sha256": "ef7a15fa4fb3503c055ae07579d0b8b66d35408d7a46c714f429f84815181115",
+  "apkName": "HoneypotDetector-v2.5.1-arm64-v8a.apk",
+  "apkUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/download/v2.5.1/HoneypotDetector-v2.5.1-arm64-v8a.apk",
+  "releaseUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/tag/v2.5.1",
+  "sha256": "eaa9c8349e3dba9fb85a9ceaf852dd93b7a8479aa178041dc1cf1a61c9e545ac",
   "changelog": {
     "zh": [
-      "新增 [B16] 安装会话包存在性与侧载记录闭环审计（总探针数升至 53 项，零权限、零 <queries>、零安装弹窗）：通道 1 采用 PackageInstaller MODE_INHERIT_EXISTING 10 字节无效负载校验短路差异，配备扫描前残留会话清理、三点正负自校准（未通过自动降级 UNAVAILABLE）、单共享 BroadcastReceiver + 3 路有界并发与 4.0s 硬预算、命中近邻复核（0% 误报），扫描分层高危与伴生包名名单",
-      "融合 GitHub Issue #2（感谢 @QiuVQ67 贡献与底层逆向分析）提出的欧加系（ColorOS / Realme UI）Settings.Secure.debug_package 零权限侧载记录作为 [B16] 通道 2，严格按分层高危/伴生名单匹配（普通侧载应用零误报）",
-      "联动升级 [A11] 反隐藏闭环至四路联合校验（C3 + C5 + D2 + B16 ↔ A11）：经 com.android.settings 系统锚点校准后探测 com.tencent.soter.soterserver，即使在 EXT4 等设备上被路径屏蔽与包管理器隐藏伪装不支持 SOTER 也可穿透检出，并同步展示于 Markdown 报告 3.1 节"
+      "修复 [C3] 只读目录物理布局与真实路径异常（vfs_ro_dirent）在 Linux 4.19 回移版 EROFS 及未合入上游 commit ecce9212d0fd 的 Linux 5.4–5.19 内核上的 I2 Tier-1 误报，及其连带触发 soterAppDirAnom=true 进而可能升级 [A11] 的二次误报",
+      "[C3] 目录字节账本 I2 升级为双语义校验：自动识别 Linux 6.0+ 逐项 +12（per_entry_12）与旧版块粒度（block_base_legacy）d_off；旧语义下仍严格校验 I1 尾偏移闭合、I3 尾块字节闭合、块首对齐、跨块连续（blk_skip）以及跨 getdents64 缓冲区满批次偏移精确闭合",
+      "新增全机跨目录 EROFS 方言一致性硬校验（现代与旧语义混存或 Linux >= 6.0 出现旧语义立即判异，防止版本号伪装绕过），并在 [C3] rawEvidence 补充 kernelMajor、kernelMinor、erofsDoffDialect、erofsModernDirs、erofsLegacyDirs 与 sampleDoff 诊断字段"
     ],
     "en": [
-      "Added [B16] Package Installer Session & Sideload Ledger Audit (53 probes total; zero permissions, zero <queries>, zero install dialogs): Channel 1 uses the PackageInstaller MODE_INHERIT_EXISTING 10-byte invalid-payload validation short-circuit with pre-scan stale-session cleanup, 3-point positive/dual-negative self-calibration (cleanly degrading to UNAVAILABLE if patched), a single shared RECEIVER_NOT_EXPORTED BroadcastReceiver with 3-way bounded pipelining & 4.0s cap, and per-hit near-miss confirmation (0% FP) across curated tiered risk packages",
-      "Integrated the zero-permission Oplus / ColorOS Settings.Secure.debug_package sideload ledger contributed by @QiuVQ67 in GitHub Issue #2 as [B16] Channel 2, matched strictly against tiered risk packages with 0% FP on benign sideloaded apps",
-      "Upgraded [A11] joint anti-hiding corroboration to 4 independent pillars (C3 + C5 + D2 + B16 ↔ A11): after calibrating system-app behavior via com.android.settings, probes com.tencent.soter.soterserver so hidden SOTER services are caught even on EXT4 devices and surfaced in Markdown report Section 3.1"
+      "Fixed [C3] vfs_ro_dirent I2 Tier-1 false positive on Linux 4.19 backported EROFS and pre-ecce9212d0fd Linux 5.4–5.19 kernels (block-granularity ctx->pos), eliminating the cascading soterAppDirAnom=true false escalation on [A11]",
+      "Upgraded [C3] directory byte-ledger I2 to dual-dialect validation supporting both Linux 6.0+ per-entry +12 (per_entry_12) and pre-6.0 block-granularity (block_base_legacy) d_off, while strictly enforcing I1 final offset, I3 tail byte closure, block-head alignment, contiguous block transitions (blk_skip), and exact mid-block getdents64 buffer-refill offsets",
+      "Added device-wide cross-directory EROFS dialect consistency checks (flagging mixed dialects or legacy block-base d_off on Linux >= 6.0 to resist uname version spoofing) and enriched [C3] rawEvidence with kernelMajor, kernelMinor, erofsDoffDialect, erofsModernDirs, erofsLegacyDirs, and sampleDoff"
     ]
   }
 }

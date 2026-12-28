@@ -21,8 +21,8 @@ android {
     applicationId = "com.scdetector.app"
     minSdk = 28
     targetSdk = 36
-    versionCode = 251
-    versionName = "2.5.0"
+    versionCode = 252
+    versionName = "2.5.1"
 
     ndk {
       abiFilters += listOf("arm64-v8a")

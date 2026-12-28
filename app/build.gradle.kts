@@ -21,11 +21,11 @@ android {
     applicationId = "com.scdetector.app"
     minSdk = 28
     targetSdk = 36
-    versionCode = 252
-    versionName = "2.5.1"
+    versionCode = 260
+    versionName = "2.6.0"
 
     ndk {
-      abiFilters += listOf("arm64-v8a")
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
     }
     externalNativeBuild {
       cmake {
@@ -87,6 +87,12 @@ android {
     checkReleaseBuilds = false
   }
 
+  testOptions {
+    unitTests {
+      isReturnDefaultValues = true
+    }
+  }
+
   packaging {
     resources {
       excludes += setOf(
@@ -120,4 +126,7 @@ dependencies {
   implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")
 
   debugImplementation("androidx.compose.ui:ui-tooling")
+
+  testImplementation("junit:junit:4.13.2")
+  testImplementation("org.json:json:20240303")
 }

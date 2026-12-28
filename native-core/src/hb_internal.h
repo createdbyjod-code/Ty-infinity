@@ -2,11 +2,15 @@
 #define HB_INTERNAL_H
 
 #include "hb_probe.h"
-#include "hb_syscall_arm64.h"
+#include "hb_arch_syscall.hpp"
 
 #include <stdint.h>
 #include <stddef.h>
 #include <sys/stat.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #ifndef O_PATH
 #define O_PATH 010000000
@@ -116,7 +120,7 @@ typedef struct {
 typedef struct {
     uintptr_t start;
     uintptr_t end;
-    unsigned long offset;
+    uint64_t offset;      /* 64-bit safe across ARM32/ARM64/x86_64 (>4GB file maps) */
     unsigned int dev_major;
     unsigned int dev_minor;
     uint64_t inode;
@@ -190,7 +194,11 @@ typedef struct {
     int has_bti;
     int has_mte;
     int libc_has_bt;        /* baseline: does libc.so .text carry VmFlags: bt? */
-    int has_gpu_or_webview; /* process loaded Adreno/Mali/WebView/V8/X5/Flutter */
+    int has_gpu_or_webview; /* process loaded Adreno/Mali/WebView/V8/X5/Flutter/AVD/NativeBridge */
+    int has_statx;          /* runtime Seccomp check: __NR_statx allowed (API >= 30) */
+    int has_renameat2;      /* runtime Seccomp check: __NR_renameat2 allowed (API >= 30) */
+    int is_emulator;        /* ro.kernel.qemu==1 || ro.boot.qemu==1 */
+    int erofs_legacy_attr_mode; /* Linux < 5.3 / 4.19 EROFS backport lacking 0x14 attr mask */
 
     /* Unified smaps/maps array (sorted by start) */
     hb_vma_t *vmas;
@@ -358,5 +366,9 @@ void hb_probe_d2s_selinux_active(hb_ctx_t *ctx);
 void hb_probe_d1a_abi_oracle(hb_ctx_t *ctx);
 void hb_probe_d5_apatch_truncate(hb_ctx_t *ctx);
 void hb_probe_d6_jailbreak_chronometer(hb_ctx_t *ctx);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* HB_INTERNAL_H */

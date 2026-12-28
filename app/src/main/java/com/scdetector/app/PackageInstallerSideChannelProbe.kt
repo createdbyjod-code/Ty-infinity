@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -22,6 +23,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -117,7 +119,26 @@ object PackageInstallerSideChannelProbe {
         val signature: String get() = "$status:$legacy:$missingBase:$parseFail"
     }
 
-    private fun nearMissName(target: String): String {
+    internal data class MergedChannelHits(
+        val tier1Hits: List<String>,
+        val tier2Hits: List<String>,
+        val staleDebugT1Hits: List<String>,
+        val staleDebugT2Hits: List<String> = emptyList(),
+    )
+
+    internal fun prioritizeTargets(
+        debugT1Hits: List<String>,
+        debugT2Hits: List<String>,
+        tier1: List<String> = TIER1_HIGH_RISK_PKGS,
+        tier2: List<String> = TIER2_COMPANION_PKGS,
+    ): List<String> {
+        val defaultAll = tier1 + tier2
+        val validSet = defaultAll.toSet()
+        val prioritized = (debugT1Hits + debugT2Hits).filter { it in validSet }
+        return (prioritized + defaultAll).distinct()
+    }
+
+    internal fun nearMissName(target: String): String {
         if (target.isEmpty()) return "com.scdetector.absent.x"
         val last = target.last()
         val repl = when (last) {
@@ -127,6 +148,53 @@ object PackageInstallerSideChannelProbe {
             else -> 'v'
         }
         return target.substring(0, target.length - 1) + repl
+    }
+
+    /**
+     * Merges Channel 1 (PackageInstaller) and Channel 2 (Oplus/ColorOS Settings.Secure.debug_package).
+     *
+     * ColorOS retains historical sideload entries in `debug_package` even after uninstall. When
+     * Channel 1 (`piCalibrated == true`) actively confirms a Tier-1 package is NOT currently
+     * installed (`pkg in piConfirmedAbsent`), downgrade that Channel-2-only hit from Tier-1
+     * DETECTED (+65) to Tier-2 SUSPICIOUS (+25) as stale sideload ledger residue, and also track
+     * confirmed-absent Tier-2 debug hits so they are labeled `[dbg-stale]`. If Channel 1 confirms
+     * installed OR Channel 1 is uncalibrated/unavailable, preserve Tier-1 behavior.
+     */
+    internal fun mergeChannelHits(
+        piCalibrated: Boolean,
+        piT1Hits: List<String>,
+        piT2Hits: List<String>,
+        piConfirmedAbsent: Set<String>,
+        debugT1Hits: List<String>,
+        debugT2Hits: List<String>,
+    ): MergedChannelHits {
+        val piT1Set = piT1Hits.toSet()
+        val piT2Set = piT2Hits.toSet()
+        val activeDebugT1 = mutableListOf<String>()
+        val staleDebugT1 = mutableListOf<String>()
+        for (pkg in debugT1Hits) {
+            if (pkg in piT1Set) {
+                activeDebugT1 += pkg
+            } else if (piCalibrated && pkg in piConfirmedAbsent) {
+                staleDebugT1 += pkg
+            } else {
+                activeDebugT1 += pkg
+            }
+        }
+        val staleDebugT2 = mutableListOf<String>()
+        for (pkg in debugT2Hits) {
+            if (pkg !in piT2Set && piCalibrated && pkg in piConfirmedAbsent) {
+                staleDebugT2 += pkg
+            }
+        }
+        val mergedT1 = (piT1Hits + activeDebugT1).distinct()
+        val mergedT2 = (piT2Hits + debugT2Hits + staleDebugT1).distinct()
+        return MergedChannelHits(
+            tier1Hits = mergedT1,
+            tier2Hits = mergedT2,
+            staleDebugT1Hits = staleDebugT1.distinct(),
+            staleDebugT2Hits = staleDebugT2.distinct(),
+        )
     }
 
     /**
@@ -278,10 +346,11 @@ object PackageInstallerSideChannelProbe {
         var piSoterInstalled = false
         var piSoterStatus = "SKIPPED"
         var piScanned = 0
-        var piBudgetCapped = false
+        val piBudgetCapped = AtomicBoolean(false)
         var piAbortErr = ""
         val piT1Hits = mutableListOf<String>()
         val piT2Hits = mutableListOf<String>()
+        val piConfirmedAbsent = mutableSetOf<String>()
         val unconfirmedHits = mutableListOf<String>()
 
         try {
@@ -354,12 +423,13 @@ object PackageInstallerSideChannelProbe {
                 }
 
                 // 4. Pipelined scan of curated risk packages with hard wall-clock budget
-                val allTargets = TIER1_HIGH_RISK_PKGS + TIER2_COMPANION_PKGS
+                //    Prioritize any ColorOS debug_package hits FIRST so stale residue is always verified before the 4.0s cap!
+                val allTargets = prioritizeTargets(debugT1Hits, debugT2Hits)
                 val outcomes = allTargets.map { pkg ->
                     async(Dispatchers.IO) {
                         sem.withPermit {
                             if (SystemClock.elapsedRealtime() - batchStartMs >= BATCH_WALL_BUDGET_MS) {
-                                piBudgetCapped = true
+                                piBudgetCapped.set(true)
                                 return@withPermit null
                             }
                             probeOne(pkg)
@@ -373,7 +443,10 @@ object PackageInstallerSideChannelProbe {
                         if (piAbortErr.isEmpty() && o.error.isNotEmpty()) piAbortErr = "${o.pkg}:${o.error}"
                         continue
                     }
-                    if (!looksInstalled(o, posSig)) continue
+                    if (!looksInstalled(o, posSig)) {
+                        piConfirmedAbsent += o.pkg
+                        continue
+                    }
                     // Mandatory nearMiss confirmation to guarantee 0% FP
                     val confirmNeg = probeOne(nearMissName(o.pkg))
                     if (confirmNeg.callbackReceived && confirmNeg.signature == negSig) {
@@ -384,6 +457,8 @@ object PackageInstallerSideChannelProbe {
                     }
                 }
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             if (piAbortErr.isEmpty()) piAbortErr = "${t.javaClass.simpleName}:${t.message}"
         } finally {
@@ -392,9 +467,21 @@ object PackageInstallerSideChannelProbe {
             }
         }
 
-        // Merge Channel 1 (PackageInstaller) & Channel 2 (Oplus Settings.Secure.debug_package)
-        val mergedT1 = (piT1Hits + debugT1Hits).distinct()
-        val mergedT2 = (piT2Hits + debugT2Hits).distinct()
+        // Merge Channel 1 (PackageInstaller) & Channel 2 (Oplus Settings.Secure.debug_package),
+        // downgrading Channel-2-only Tier-1 hits confirmed absent by Channel 1 to Tier-2 residue.
+        val merged = mergeChannelHits(
+            piCalibrated = piCalibrated,
+            piT1Hits = piT1Hits,
+            piT2Hits = piT2Hits,
+            piConfirmedAbsent = piConfirmedAbsent,
+            debugT1Hits = debugT1Hits,
+            debugT2Hits = debugT2Hits,
+        )
+        val mergedT1 = merged.tier1Hits
+        val mergedT2 = merged.tier2Hits
+        val staleDebugT1Hits = merged.staleDebugT1Hits
+        val staleDebugT2Hits = merged.staleDebugT2Hits
+        val staleDebugAllSet = (staleDebugT1Hits + staleDebugT2Hits).toSet()
 
         // Cross-tag source for every hit
         fun tagSource(pkg: String): String {
@@ -403,6 +490,7 @@ object PackageInstallerSideChannelProbe {
             return when {
                 inPi && inDbg -> "$pkg[pi+dbg]"
                 inPi -> "$pkg[pi]"
+                pkg in staleDebugAllSet -> "$pkg[dbg-stale]"
                 else -> "$pkg[dbg]"
             }
         }
@@ -417,7 +505,7 @@ object PackageInstallerSideChannelProbe {
             put("staleCleaned", staleCleaned)
             put("sessionsUsed", sessionCount.get())
             put("piScanned", piScanned)
-            put("piBudgetCapped", piBudgetCapped)
+            put("piBudgetCapped", piBudgetCapped.get())
             put("piSoterInstalled", piSoterInstalled)
             put("piSoterStatus", piSoterStatus)
             put("piT1Hits", JSONArray(piT1Hits))
@@ -428,10 +516,12 @@ object PackageInstallerSideChannelProbe {
             put("debugPkgTotal", debugPkgs?.size ?: 0)
             put("debugT1Hits", JSONArray(debugT1Hits))
             put("debugT2Hits", JSONArray(debugT2Hits))
+            put("staleDebugT1Hits", JSONArray(staleDebugT1Hits))
+            put("staleDebugT2Hits", JSONArray(staleDebugT2Hits))
         }.toString()
 
         val ev = "pi(cal=$piCalibrated,$calReason,pos=$posSig,neg=$negSig,scanned=$piScanned/${TIER1_HIGH_RISK_PKGS.size + TIER2_COMPANION_PKGS.size},sess=${sessionCount.get()},soter=$piSoterStatus) | " +
-            "dbg(avail=$debugPkgAvailable,total=${debugPkgs?.size ?: 0},t1=${debugT1Hits.size},t2=${debugT2Hits.size})" +
+            "dbg(avail=$debugPkgAvailable,total=${debugPkgs?.size ?: 0},t1=${debugT1Hits.size},t2=${debugT2Hits.size},staleT1=${staleDebugT1Hits.size},staleT2=${staleDebugT2Hits.size})" +
             (if (mergedT1.isNotEmpty()) " | T1=[${mergedT1.joinToString(",") { tagSource(it) }}]" else "") +
             (if (mergedT2.isNotEmpty()) " | T2=[${mergedT2.joinToString(",") { tagSource(it) }}]" else "")
 
@@ -452,21 +542,34 @@ object PackageInstallerSideChannelProbe {
                 rawEvidence = raw,
             )
 
-            mergedT2.isNotEmpty() -> HoneyBadgerFinding(
-                id = "pkg_installer_oracle",
-                domain = "zygisk_art",
-                title = "安装会话包存在性与侧载记录闭环审计",
-                tier = 2,
-                score = 25,
-                verdict = "SUSPICIOUS",
-                summary = "安装会话/侧载通道检出伴生注入生态包 (${mergedT2.size} 项): ${mergedT2.joinToString(", ") { tagSource(it) }}",
-                evidence = ev,
-                code = "B16",
-                phase = 5,
-                isolation = "in_proc",
-                durationUs = durUs,
-                rawEvidence = raw,
-            )
+            mergedT2.isNotEmpty() -> {
+                val totalStaleCount = staleDebugT1Hits.size + staleDebugT2Hits.size
+                val onlyStaleResidue = totalStaleCount > 0 &&
+                    piT2Hits.isEmpty() &&
+                    debugT2Hits.all { it in staleDebugAllSet }
+                val t2Summary = if (onlyStaleResidue) {
+                    "侧载历史记录存在高风险/伴生包残留，但安装会话证实当前未安装（已降级为二级提示，${mergedT2.size} 项）: ${mergedT2.joinToString(", ") { tagSource(it) }}"
+                } else if (totalStaleCount > 0) {
+                    "安装会话/侧载通道检出伴生包或历史侧载残留（${mergedT2.size} 项，其中 $totalStaleCount 项当前未安装）: ${mergedT2.joinToString(", ") { tagSource(it) }}"
+                } else {
+                    "安装会话/侧载通道检出伴生注入生态包 (${mergedT2.size} 项): ${mergedT2.joinToString(", ") { tagSource(it) }}"
+                }
+                HoneyBadgerFinding(
+                    id = "pkg_installer_oracle",
+                    domain = "zygisk_art",
+                    title = "安装会话包存在性与侧载记录闭环审计",
+                    tier = 2,
+                    score = 25,
+                    verdict = "SUSPICIOUS",
+                    summary = t2Summary,
+                    evidence = ev,
+                    code = "B16",
+                    phase = 5,
+                    isolation = "in_proc",
+                    durationUs = durUs,
+                    rawEvidence = raw,
+                )
+            }
 
             !piCalibrated && !debugPkgAvailable -> HoneyBadgerFinding(
                 id = "pkg_installer_oracle",
@@ -504,7 +607,7 @@ object PackageInstallerSideChannelProbe {
         val debugHasSoter = debugPkgs?.contains(SoterProtocolProbes.PKG) == true
         AuditResult(
             finding = finding,
-            piSoterInstalled = piSoterInstalled || debugHasSoter,
+            piSoterInstalled = piSoterInstalled || (debugHasSoter && !piSoterStatus.startsWith("ABSENT(")),
         )
     }
 }

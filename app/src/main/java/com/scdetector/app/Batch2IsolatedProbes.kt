@@ -98,7 +98,6 @@ class ProbeIsolatedService : Service() {
  * + clean UI-less anonymous VMA audit), then exits cleanly on unbind so every scan is fresh.
  */
 class ProbeB2Service : Service() {
-    private val activeBinds = AtomicInteger(0)
 
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -117,26 +116,34 @@ class ProbeB2Service : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder {
+        bindGeneration.incrementAndGet()
         activeBinds.incrementAndGet()
         return binder
     }
 
     override fun onRebind(intent: Intent?) {
+        bindGeneration.incrementAndGet()
         activeBinds.incrementAndGet()
         super.onRebind(intent)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        if (activeBinds.decrementAndGet() <= 0) {
-            // Terminate short-lived :probe_b2 only when no client is bound so next scan gets an unpolluted LinkerBlockAllocator
+        val genAtUnbind = bindGeneration.get()
+        if (activeBinds.updateAndGet { maxOf(0, it - 1) } <= 0) {
+            // Terminate short-lived :probe_b2 only when no client is bound and no newer bind generation occurred
             Thread {
                 runCatching { Thread.sleep(150) }
-                if (activeBinds.get() <= 0) {
+                if (activeBinds.get() <= 0 && bindGeneration.get() == genAtUnbind) {
                     Process.killProcess(Process.myPid())
                 }
             }.start()
         }
         return false
+    }
+
+    companion object {
+        private val activeBinds = AtomicInteger(0)
+        private val bindGeneration = AtomicInteger(0)
     }
 }
 
@@ -197,28 +204,26 @@ object Batch2IsolatedRunner {
         }.getOrDefault(false)
 
         var raw: String? = null
-        if (bound) {
-            try {
-                if (latch.await(5, TimeUnit.SECONDS)) {
-                    val service = binderRef.get()
-                    if (service != null) {
-                        val data = Parcel.obtain()
-                        val reply = Parcel.obtain()
-                        try {
-                            service.transact(TX_RUN_PROBE, data, reply, 0)
-                            reply.readException()
-                            raw = reply.readString()
-                        } catch (t: Throwable) {
-                            raw = JSONObject().put("error", t.message ?: t.javaClass.simpleName).toString()
-                        } finally {
-                            data.recycle()
-                            reply.recycle()
-                        }
+        try {
+            if (bound && latch.await(5, TimeUnit.SECONDS)) {
+                val service = binderRef.get()
+                if (service != null) {
+                    val data = Parcel.obtain()
+                    val reply = Parcel.obtain()
+                    try {
+                        service.transact(TX_RUN_PROBE, data, reply, 0)
+                        reply.readException()
+                        raw = reply.readString()
+                    } catch (t: Throwable) {
+                        raw = JSONObject().put("error", t.message ?: t.javaClass.simpleName).toString()
+                    } finally {
+                        data.recycle()
+                        reply.recycle()
                     }
                 }
-            } finally {
-                runCatching { appCtx.unbindService(conn) }
             }
+        } finally {
+            runCatching { appCtx.unbindService(conn) }
         }
         val durUs = (System.nanoTime() - t0) / 1000L
         if (raw.isNullOrEmpty()) {
@@ -414,29 +419,27 @@ object Batch2IsolatedRunner {
 
         var azRaw: String? = null
         var isoRaw: String? = null
-        if (bound) {
-            try {
-                if (latch.await(5, TimeUnit.SECONDS)) {
-                    val service = binderRef.get()
-                    if (service != null) {
-                        val data = Parcel.obtain()
-                        val reply = Parcel.obtain()
-                        try {
-                            service.transact(TX_RUN_PROBE, data, reply, 0)
-                            reply.readException()
-                            azRaw = reply.readString()
-                            isoRaw = reply.readString()
-                        } catch (t: Throwable) {
-                            azRaw = JSONObject().put("error", t.message ?: t.javaClass.simpleName).toString()
-                        } finally {
-                            data.recycle()
-                            reply.recycle()
-                        }
+        try {
+            if (bound && latch.await(5, TimeUnit.SECONDS)) {
+                val service = binderRef.get()
+                if (service != null) {
+                    val data = Parcel.obtain()
+                    val reply = Parcel.obtain()
+                    try {
+                        service.transact(TX_RUN_PROBE, data, reply, 0)
+                        reply.readException()
+                        azRaw = reply.readString()
+                        isoRaw = reply.readString()
+                    } catch (t: Throwable) {
+                        azRaw = JSONObject().put("error", t.message ?: t.javaClass.simpleName).toString()
+                    } finally {
+                        data.recycle()
+                        reply.recycle()
                     }
                 }
-            } finally {
-                runCatching { appCtx.unbindService(conn) }
             }
+        } finally {
+            runCatching { appCtx.unbindService(conn) }
         }
         val durUs = (System.nanoTime() - t0) / 1000L
 
@@ -873,9 +876,18 @@ object Batch2IsolatedRunner {
         }
 
         var roScopeDiffHits = 0
-        var soterScopeSplit = false
-        fun isSoterScopePath(p: String): Boolean =
-            p == "/system_ext/app" || p == "/product/app" || p.contains("SoterService", ignoreCase = true)
+        var soterExactScopeSplit = false
+        var soterGenericAppDirSplit = false
+        fun recordSoterScopePath(p: String) {
+            when {
+                p.contains("SoterService", ignoreCase = true) || p.contains("soterserver", ignoreCase = true) -> {
+                    soterExactScopeSplit = true
+                }
+                p == "/system_ext/app" || p == "/product/app" -> {
+                    soterGenericAppDirSplit = true
+                }
+            }
+        }
 
         fun diffRoScopes(lblA: String, a: JSONObject?, lblB: String, b: JSONObject?) {
             if (a == null || b == null) return
@@ -883,15 +895,15 @@ object Batch2IsolatedRunner {
             val db = b.optJSONArray("dirs")
             if (da != null && db != null && da.length() == db.length()) {
                 for (i in 0 until da.length()) {
-                    val oa = da.getJSONObject(i)
-                    val ob = db.getJSONObject(i)
+                    val oa = da.optJSONObject(i) ?: continue
+                    val ob = db.optJSONObject(i) ?: continue
                     val accA = oa.optInt("acc", 0)
                     val accB = ob.optInt("acc", 0)
                     if (accA == 0 || accB == 0) continue // Strictly skip -EACCES / declared mountpoints!
                     val p = oa.optString("p")
                     if (accA != accB) {
                         roScopeDiffHits++
-                        if (isSoterScopePath(p)) soterScopeSplit = true
+                        recordSoterScopePath(p)
                         d2Anoms += "KSM-T6 $lblA vs $lblB dir $p existence split (acc=$accA/$accB)"
                     } else if (accA == 1 && oa.optInt("trunc", 0) == 0 && ob.optInt("trunc", 0) == 0) {
                         val cntA = oa.optInt("cnt", 0)
@@ -900,7 +912,7 @@ object Batch2IsolatedRunner {
                         val hB = ob.optString("h")
                         if (cntA != cntB || hA != hB) {
                             roScopeDiffHits++
-                            if (isSoterScopePath(p)) soterScopeSplit = true
+                            recordSoterScopePath(p)
                             d2Anoms += "KSM-T6 $lblA vs $lblB dir $p view split (cnt=$cntA/$cntB h=$hA/$hB)"
                         }
                     }
@@ -910,15 +922,15 @@ object Batch2IsolatedRunner {
             val fb = b.optJSONArray("files")
             if (fa != null && fb != null && fa.length() == fb.length()) {
                 for (i in 0 until fa.length()) {
-                    val oa = fa.getJSONObject(i)
-                    val ob = fb.getJSONObject(i)
+                    val oa = fa.optJSONObject(i) ?: continue
+                    val ob = fb.optJSONObject(i) ?: continue
                     val accA = oa.optInt("acc", 0)
                     val accB = ob.optInt("acc", 0)
                     if (accA == 0 || accB == 0) continue // Strictly skip -EACCES!
                     val p = oa.optString("p")
                     if (accA != accB) {
                         roScopeDiffHits++
-                        if (isSoterScopePath(p)) soterScopeSplit = true
+                        recordSoterScopePath(p)
                         d2Anoms += "KSM-T6 $lblA vs $lblB file $p existence split (acc=$accA/$accB)"
                     } else if (accA == 1) {
                         val szA = oa.optLong("sz", 0L)
@@ -931,7 +943,7 @@ object Batch2IsolatedRunner {
                         val chB = ob.optString("ch")
                         if (szA != szB || inoA != inoB || (cokA == 1 && cokB == 1 && chA != chB)) {
                             roScopeDiffHits++
-                            if (isSoterScopePath(p)) soterScopeSplit = true
+                            recordSoterScopePath(p)
                             d2Anoms += "KSM-T6 $lblA vs $lblB file $p split (sz=$szA/$szB ino=$inoA/$inoB ch=$chA/$chB)"
                         }
                     }
@@ -948,7 +960,9 @@ object Batch2IsolatedRunner {
             put("mainRoMountHash", mainRoMountHash)
             put("mainRoScope", mainRoScope)
             put("roScopeDiffHits", roScopeDiffHits)
-            put("soterScopeSplit", soterScopeSplit)
+            put("soterExactScopeSplit", soterExactScopeSplit)
+            put("soterGenericAppDirSplit", soterGenericAppDirSplit)
+            put("soterScopeSplit", soterExactScopeSplit || soterGenericAppDirSplit)
             put("appZygote", az)
             put("isolatedApp", iso)
         }.toString()

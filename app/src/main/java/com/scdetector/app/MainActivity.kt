@@ -111,7 +111,7 @@ class MainActivity : ComponentActivity() {
             externalThemeOverride.value = theme.lowercase()
             intent.removeExtra("theme")
         }
-        if (intent.getBooleanExtra("auto_run", false)) {
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("auto_run", false)) {
             val rawProbe = intent.getStringExtra("probe")?.trim().orEmpty()
             val probeCsv = if (rawProbe.isEmpty() || safeProbeRegex.matches(rawProbe)) rawProbe else ""
             val ph = intent.getIntExtra("phase", -1)

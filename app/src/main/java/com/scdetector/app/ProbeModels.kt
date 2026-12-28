@@ -118,7 +118,7 @@ data class UnifiedHoneyBadgerReport(
                     )
                 }
                 for (i in 0 until natFindingsArr.length()) {
-                    val f = natFindingsArr.getJSONObject(i)
+                    val f = natFindingsArr.optJSONObject(i) ?: continue
                     val rawObj = f.optJSONObject("rawEvidence")
                     add(
                         HoneyBadgerFinding(
@@ -141,10 +141,20 @@ data class UnifiedHoneyBadgerReport(
             }
 
             val combinedNativeAndExtra = nativeFindings + extraFindings
-            val allFindings = attestationFindings +
-                combinedNativeAndExtra.filter { it.domain.startsWith("zygisk_") } +
-                artFindings +
-                combinedNativeAndExtra.filter { it.domain.startsWith("ksu_") }
+            val allAttestationFindings = attestationFindings +
+                combinedNativeAndExtra.filter { it.domain == "attestation" }
+            val allZygiskFindings = combinedNativeAndExtra.filter { it.domain.startsWith("zygisk_") } +
+                artFindings
+            val allKsuFindings = combinedNativeAndExtra.filter { it.domain.startsWith("ksu_") }
+            val unknownDomainFindings = combinedNativeAndExtra.filter {
+                it.domain != "attestation" &&
+                    !it.domain.startsWith("zygisk_") &&
+                    !it.domain.startsWith("ksu_")
+            }
+            val allFindings = allAttestationFindings +
+                allZygiskFindings +
+                allKsuFindings +
+                unknownDomainFindings
 
             fun rollup(key: String, title: String, list: List<HoneyBadgerFinding>): DomainSummary {
                 val t1 = list.count { it.tier == 1 && it.verdict == "DETECTED" }
@@ -167,21 +177,25 @@ data class UnifiedHoneyBadgerReport(
                 return DomainSummary(key, title, verdict, t1, score, summary)
             }
 
-            val attDomain = rollup("attestation", "Hardware Attestation & Keystore", attestationFindings)
+            val attDomain = rollup("attestation", "Hardware Attestation & Keystore", allAttestationFindings)
             val zygDomain = rollup(
                 "zygisk",
                 "Runtime & Process Memory",
-                combinedNativeAndExtra.filter { it.domain.startsWith("zygisk_") } + artFindings,
+                allZygiskFindings,
             )
             val ksuDomain = rollup(
                 "ksu",
                 "Mounts, VFS & Kernel Base",
-                combinedNativeAndExtra.filter { it.domain.startsWith("ksu_") },
+                allKsuFindings,
             )
 
+            val unknownT1 = unknownDomainFindings.count { it.tier == 1 && it.verdict == "DETECTED" }
+            val unknownScore = unknownDomainFindings
+                .filter { it.verdict == "DETECTED" || it.verdict == "SUSPICIOUS" }
+                .sumOf { it.score }
             val domains = listOf(attDomain, zygDomain, ksuDomain)
-            val totalT1 = domains.sumOf { it.tier1Hits }
-            val totalScore = domains.sumOf { it.score }.coerceAtMost(100)
+            val totalT1 = domains.sumOf { it.tier1Hits } + unknownT1
+            val totalScore = (domains.sumOf { it.score } + unknownScore).coerceAtMost(100)
             val allUnavailable = allFindings.isEmpty() || allFindings.all { it.verdict == "UNAVAILABLE" }
             val overallVerdict = when {
                 totalT1 > 0 || totalScore >= 50 -> "DETECTED"

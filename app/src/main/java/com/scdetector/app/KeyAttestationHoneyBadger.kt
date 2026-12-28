@@ -80,6 +80,22 @@ object KeyAttestationHoneyBadger {
         "TEESimulator",
     )
 
+    // TODO: Pin verified official Huawei CBG / Honor hardware attestation root DER SHA-256 hashes
+    // once extracted directly from official OEM hardware root certificates (never invent placeholder hashes).
+    private val LEGACY_QUALCOMM_PIXEL_CODENAMES = setOf(
+        "sailfish", "marlin",         // Pixel 1 / XL
+        "walleye", "taimen",          // Pixel 2 / XL
+        "blueline", "crosshatch",     // Pixel 3 / XL
+        "sargo", "bonito",            // Pixel 3a / XL
+        "flame", "coral",             // Pixel 4 / XL
+        "sunfish",                    // Pixel 4a
+        "redfin", "bramble",          // Pixel 5 / 4a (5G)
+        "barbet",                     // Pixel 5a (5G)
+    )
+
+    private val LEGACY_QUALCOMM_PIXEL_MODEL_REGEX =
+        Regex("^pixel(\\s+(xl|[1-5]a?(\\s+xl|\\s*\\(5g\\)|\\s+5g)?))?$", RegexOption.IGNORE_CASE)
+
     // Process-lifetime immutable caches (saves ~300-600ms on repeated scans)
     @Volatile
     private var cachedCrlMap: Map<String, Pair<String, String>>? = null
@@ -88,7 +104,7 @@ object KeyAttestationHoneyBadger {
     @Volatile
     private var cachedVendorSbXml: Boolean? = null
 
-    private data class DerTlv(
+    internal data class DerTlv(
         val tagClass: Int,
         val constructed: Boolean,
         val tagNumber: Int,
@@ -98,7 +114,7 @@ object KeyAttestationHoneyBadger {
         val nonCanonicalLength: Boolean,
     )
 
-    private data class ParsedRootOfTrust(
+    internal data class ParsedRootOfTrust(
         val verifiedBootKey: ByteArray,
         val deviceLocked: Boolean,
         val verifiedBootState: Int,
@@ -106,7 +122,7 @@ object KeyAttestationHoneyBadger {
         val nonCanonicalBool: Boolean = false,
     )
 
-    private data class ParsedAuthList(
+    internal data class ParsedAuthList(
         val derStrictlyAscending: Boolean,
         val outOfOrderDetail: String,
         val nonCanonicalDer: Boolean,
@@ -136,7 +152,7 @@ object KeyAttestationHoneyBadger {
         val moduleHashLen: Int,
     )
 
-    private data class ParsedKeyDescription(
+    internal data class ParsedKeyDescription(
         val attestationVersion: Int,
         val attestationSecurityLevel: Int,
         val keymasterVersion: Int,
@@ -148,7 +164,7 @@ object KeyAttestationHoneyBadger {
         val derError: String,
     )
 
-    private data class RkpProvisioningInfo(
+    internal data class RkpProvisioningInfo(
         val certsIssued: Long?,
         val attestedEntity: String,
         val isLostDevice: Boolean?,
@@ -241,19 +257,25 @@ object KeyAttestationHoneyBadger {
         val propVendorPatch = readSysProp("ro.vendor.build.security_patch")
 
         // Compute rootClass UNCONDITIONALLY before A2/A8 so single-probe runs (onlyCodes=setOf("A8")) never FP!
+        val oemManufacturer = readSysProp("ro.product.manufacturer").ifEmpty { Build.MANUFACTURER.orEmpty() }
+        val oemBrand = readSysProp("ro.product.brand").ifEmpty { Build.BRAND.orEmpty() }
         val primaryRoot = primary.chain.lastOrNull()
         val primaryRootDerHash = primaryRoot?.let { sha256Hex(it.encoded) }.orEmpty()
         val primaryRootSerialHex = primaryRoot?.serialNumber?.toString(16)?.lowercase().orEmpty()
         val primaryRootSubject = primaryRoot?.subjectX500Principal?.name.orEmpty()
         val isOfficialGoogleHw = primaryRoot != null && primaryRootDerHash in GOOGLE_HARDWARE_ROOT_DER_SHA256
-        val isHuaweiNonGms = primaryRoot != null && Build.MANUFACTURER.equals("HUAWEI", ignoreCase = true) &&
-            primaryRootSubject.contains("Huawei", ignoreCase = true) && !hasGms(pm)
         val isSoftwareRoot = primaryRoot != null && (primaryRootSerialHex in GOOGLE_SOFTWARE_ROOT_SERIALS ||
             KNOWN_TEST_ROOT_MARKERS.any { primaryRootSubject.contains(it, ignoreCase = true) })
+        // Support BOTH Huawei & Honor (even if user sideloaded GMS/MicroG on CN ROM); require
+        // Subject/Issuer consistency, valid self-signed RSA/EC CA constraints, and non-test markers.
+        // Because official Huawei CBG / Honor root DER SHA-256 hashes are NOT yet pinned, this is
+        // strictly classified as UNPINNED_OEM_ROOT (never NATIVE_GREEN or A2 CLEAN).
+        val isUnpinnedOemRoot = !isOfficialGoogleHw && !isSoftwareRoot &&
+            isVerifiedHuaweiHonorOemRoot(oemManufacturer, oemBrand, primaryRoot)
         val rootClass = when {
             primaryRoot == null -> "UNAVAILABLE"
             isOfficialGoogleHw -> "Google Official Hardware Root"
-            isHuaweiNonGms -> "OEM_NON_GMS_ROOT (Huawei CBG - Unpinned)"
+            isUnpinnedOemRoot -> "UNPINNED_OEM_ROOT (Huawei/Honor CBG)"
             isSoftwareRoot -> "AOSP Software / Test Root"
             else -> "Unknown / Custom Root"
         }
@@ -264,16 +286,16 @@ object KeyAttestationHoneyBadger {
         if (want("A2")) {
             val t0 = System.nanoTime()
             if (!primary.ok || primary.chain.isEmpty()) {
-                val isXiaomiUnprov = primary.error.contains("-74") || primary.error.contains("ATTESTATION_KEYS_NOT_PROVISIONED")
+                val isUnprovOrOfflineRkp = isUnprovisionedOrOfflineRkpError(primary.error)
                 findings += HoneyBadgerFinding(
                     id = "att_chain_root",
                     domain = "attestation",
                     title = "硬件证书链签名与信任根校验",
                     tier = 1,
-                    score = if (isXiaomiUnprov) 0 else 45,
-                    verdict = if (isXiaomiUnprov) "UNAVAILABLE" else "SUSPICIOUS",
-                    summary = if (isXiaomiUnprov) {
-                        "Keystore 返回 -74 (未预置认证密钥，小米常见异常态，非伪造实锤)"
+                    score = if (isUnprovOrOfflineRkp) 0 else 45,
+                    verdict = if (isUnprovOrOfflineRkp) "UNAVAILABLE" else "SUSPICIOUS",
+                    summary = if (isUnprovOrOfflineRkp) {
+                        "Keystore 未预置证明密钥或纯 RKP 离线无网 (code -74 / 24 OUT_OF_KEYS_PENDING_INTERNET_CONNECTIVITY)"
                     } else {
                         "AndroidKeyStore 硬件认证密钥生成失败: ${primary.error}"
                     },
@@ -323,6 +345,8 @@ object KeyAttestationHoneyBadger {
                     val rtHash = sha256Hex(rt.encoded)
                     if (isOfficialGoogleHw && rtHash !in GOOGLE_HARDWARE_ROOT_DER_SHA256) {
                         chainErrors += "$label chain not anchored to Google Official Hardware Root (${rtHash.take(12)}..)"
+                    } else if (isUnpinnedOemRoot && !isVerifiedHuaweiHonorOemRoot(oemManufacturer, oemBrand, rt)) {
+                        chainErrors += "$label chain root failed Huawei/Honor OEM CA consistency checks (${rtHash.take(12)}..)"
                     }
                 }
 
@@ -364,14 +388,14 @@ object KeyAttestationHoneyBadger {
 
                 val dur = (System.nanoTime() - t0) / 1000L
                 when {
-                    chainErrors.isNotEmpty() || (!isOfficialGoogleHw && !isHuaweiNonGms) -> findings += HoneyBadgerFinding(
+                    chainErrors.isNotEmpty() || (!isOfficialGoogleHw && !isUnpinnedOemRoot) -> findings += HoneyBadgerFinding(
                         id = "att_chain_root",
                         domain = "attestation",
                         title = "硬件证书链签名与信任根校验",
                         tier = 1,
                         score = 70,
                         verdict = "DETECTED",
-                        summary = if (!isOfficialGoogleHw && !isHuaweiNonGms) {
+                        summary = if (!isOfficialGoogleHw && !isUnpinnedOemRoot) {
                             "未锚定至 Google 官方硬件根（$rootClass）"
                         } else {
                             chainErrors.first()
@@ -383,14 +407,14 @@ object KeyAttestationHoneyBadger {
                         rawEvidence = rawA2,
                     )
 
-                    isHuaweiNonGms -> findings += HoneyBadgerFinding(
+                    isUnpinnedOemRoot -> findings += HoneyBadgerFinding(
                         id = "att_chain_root",
                         domain = "attestation",
                         title = "硬件证书链签名与信任根校验",
                         tier = 2,
                         score = 0,
-                        verdict = "CLEAN",
-                        summary = "华为无 GMS 机型锚定 Huawei CBG 硬件根，链校验通过",
+                        verdict = "UNAVAILABLE",
+                        summary = "华为/荣耀 OEM 根证书尚未内置官方 SHA-256 指纹锚定 (UNPINNED_OEM_ROOT)，证书链逐级验签与 CA 约束通过但根锚定校验不可用",
                         evidence = ev,
                         code = "A2",
                         phase = 2,
@@ -478,8 +502,8 @@ object KeyAttestationHoneyBadger {
                     hardBreak = true
                     anomalies += "StrongBox key returned non-StrongBox level (att=${secLevelName(sbSec)}, km=${secLevelName(sbKmSec)})"
                 }
-                val normSbFeat = when (sbFeatVer) { 40 -> 4; else -> sbFeatVer }
-                val normSbKm = when (sbKmVer) { 40 -> 4; else -> sbKmVer }
+                val normSbFeat = normalizeKeyMintGeneration(sbFeatVer)
+                val normSbKm = normalizeKeyMintGeneration(sbKmVer)
                 if (sbFeatVer > 0 && sbKmVer > 0 && normSbFeat != normSbKm) {
                     // Feature version mismatch vs attested StrongBox KeyMint version (e.g. OMK emitting 400 on NXP 300!)
                     anomalies += "StrongBox feature version ($sbFeatVer) != attested keyMintVersion ($sbKmVer)"
@@ -566,6 +590,21 @@ object KeyAttestationHoneyBadger {
                     rawEvidence = rawMatrix,
                 )
 
+                !primary.ok || primary.chain.isEmpty() -> findings += HoneyBadgerFinding(
+                    id = "att_multikey_matrix",
+                    domain = "attestation",
+                    title = "多密钥矩阵与安全芯片声明一致性",
+                    tier = 1,
+                    score = 0,
+                    verdict = "UNAVAILABLE",
+                    summary = "主硬件证明密钥链不可用（未预置或纯 RKP 离线待联网），跳过多密钥矩阵与中间证书隔离校验",
+                    evidence = ev,
+                    code = "A2",
+                    phase = 2,
+                    durationUs = durM,
+                    rawEvidence = rawMatrix,
+                )
+
                 else -> findings += HoneyBadgerFinding(
                     id = "att_multikey_matrix",
                     domain = "attestation",
@@ -587,7 +626,9 @@ object KeyAttestationHoneyBadger {
         // [A1] PURPOSE_ATTEST_KEY + setAttestKeyAlias Dual-Engine Split-Brain & Cross-Level
         // =====================================================================
         if (want("A1")) {
-            findings += runProbeA1AttestKeySplit(teeEc1, teeKmVer, sbAttempt.ok, sharedKs)
+            val hasAppAttestKey = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                pm.hasSystemFeature(PackageManager.FEATURE_KEYSTORE_APP_ATTEST_KEY)
+            findings += runProbeA1AttestKeySplit(teeEc1, teeKmVer, sbAttempt.ok, hasAppAttestKey, sharedKs)
         }
 
         // =====================================================================
@@ -619,6 +660,9 @@ object KeyAttestationHoneyBadger {
                 propVbState, propFlashLocked, propVbDevState, propVbDigest, propVbPubKeyDigest,
                 propBootPatch, propVendorPatch,
                 teeEc1, teeRsa, sbAttempt,
+                isOfficialGoogleHw,
+                primaryUnprovOrOffline = (!primary.ok && primary.chain.isEmpty() && isUnprovisionedOrOfflineRkpError(primary.error)),
+                primaryErr = primary.error,
             )
             findings += runProbeA7SentinelWatchdog(context, sharedKs)
         }
@@ -756,6 +800,7 @@ object KeyAttestationHoneyBadger {
         teeNorm: ProbeAttempt,
         teeKmVer: Int,
         sbOk: Boolean,
+        hasAppAttestKey: Boolean,
         sharedKs: KeyStore?,
     ): HoneyBadgerFinding {
         val t0 = System.nanoTime()
@@ -772,6 +817,27 @@ object KeyAttestationHoneyBadger {
                 code = "A1",
                 phase = 2,
                 durationUs = (System.nanoTime() - t0) / 1000L,
+            )
+        }
+        if (!hasAppAttestKey) {
+            val rawUnavail = JSONObject().apply {
+                put("hasAppAttestKey", false)
+                put("sdkInt", Build.VERSION.SDK_INT)
+                put("teeKmVer", teeKmVer)
+            }.toString()
+            return HoneyBadgerFinding(
+                id = "att_attest_key_split",
+                domain = "attestation",
+                title = "证明密钥双引擎一致性与跨级隔离",
+                tier = 1,
+                score = 0,
+                verdict = "UNAVAILABLE",
+                summary = "设备未声明 FEATURE_KEYSTORE_APP_ATTEST_KEY 特性，跳过自建证明密钥校验",
+                evidence = "SDK=${Build.VERSION.SDK_INT} kmVer=$teeKmVer hasAppAttestKey=false",
+                code = "A1",
+                phase = 2,
+                durationUs = (System.nanoTime() - t0) / 1000L,
+                rawEvidence = rawUnavail,
             )
         }
 
@@ -1075,14 +1141,20 @@ object KeyAttestationHoneyBadger {
 
         // 3A: Strict Canonical DER & KeyDescription
         if (kd == null) {
+            val isUnprovOrOffline = !primary.ok && primary.chain.isEmpty() &&
+                isUnprovisionedOrOfflineRkpError(primary.error)
             out += HoneyBadgerFinding(
                 id = "att_der_structure",
                 domain = "attestation",
                 title = "硬件证明 DER 结构与扩展字段校验",
                 tier = 1,
-                score = 55,
-                verdict = "DETECTED",
-                summary = "叶子证书缺失或无法解析 Key Attestation 扩展 ($ATTESTATION_OID)",
+                score = if (isUnprovOrOffline) 0 else 55,
+                verdict = if (isUnprovOrOffline) "UNAVAILABLE" else "DETECTED",
+                summary = if (isUnprovOrOffline) {
+                    "设备未预置证明密钥或纯 RKP 离线待联网，跳过 DER 结构校验"
+                } else {
+                    "叶子证书缺失或无法解析 Key Attestation 扩展 ($ATTESTATION_OID)"
+                },
                 evidence = primary.error,
                 code = "A3",
                 phase = 2,
@@ -1181,15 +1253,17 @@ object KeyAttestationHoneyBadger {
                 }
             }
 
-            // Tag 705 OS_VERSION major version alignment
+            // Tag 705 OS_VERSION major version alignment:
+            // Only flag major mismatch when abs(devMajor - certMajor) >= 2 (diff == 1 is recorded
+            // as telemetry only to avoid GSI / vendor-freeze / Android Beta false positives).
             val devMajor = Build.VERSION.RELEASE.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
             val certOsVer = kd.teeEnforced.osVersion ?: 0
             val certMajor = certOsVer / 10000
+            val osMajorDiff = if (devMajor >= 13 && certOsVer > 0 && certMajor > 0) abs(devMajor - certMajor) else 0
+            val osDiff1Tolerated = (devMajor >= 13 && certOsVer > 0 && certMajor > 0 && osMajorDiff == 1)
             if (devMajor >= 13 && certOsVer > 0) {
                 if (certMajor <= 0 || abs(devMajor - certMajor) >= 2) {
                     hardIssues += "Tag 705 osVersion major split: cert=$certOsVer(A$certMajor) vs Build=A$devMajor"
-                } else if (certMajor != devMajor) {
-                    softIssues += "Tag 705 osVersion major differs by 1: cert=$certOsVer(A$certMajor) vs Build=A$devMajor"
                 }
             }
 
@@ -1209,11 +1283,14 @@ object KeyAttestationHoneyBadger {
                 put("tag701Ec2", cdt2 ?: -1L)
                 put("tag705OsVer", certOsVer)
                 put("buildReleaseMajor", devMajor)
+                put("osVersionMajorDiff", osMajorDiff)
+                put("osVersionDiff1Tolerated", osDiff1Tolerated)
             }.toString()
 
             val ev = "attVer=${kd.attestationVersion} kmVer=${kd.keymasterVersion} " +
                 "sec=${secLevelName(kd.attestationSecurityLevel)}/${secLevelName(kd.keymasterSecurityLevel)} " +
                 "modHash=$hasModHash(${modHashLen}B,apex=$apexCount) tag709Pkgs=${swAppPkgs.size} ver=$localVer" +
+                (if (osDiff1Tolerated) " osMajorDiff1(cert=A$certMajor,dev=A$devMajor)" else "") +
                 (if (hardIssues.isNotEmpty()) " | HARD=${hardIssues.joinToString("; ")}" else "") +
                 (if (softIssues.isNotEmpty()) " | SOFT=${softIssues.joinToString("; ")}" else "")
 
@@ -1334,26 +1411,49 @@ object KeyAttestationHoneyBadger {
                 if (!modelOk && !mfrOk) {
                     hardDp += "Tag 717 model (${hw.attModel}) contradicts all partitions ($validModels)"
                 }
-                // Vulkan Physical GPU vs Pixel PIF hard contradiction (Tensor began on Pixel 6 / firstApiLevel >= 31;
-                // gating on firstApiLevel >= 31 avoids false positives on Pixel 4/4a/5/5a upgraded to Android 13/14!)
-                val claimsPixel = (Build.BRAND.equals("google", true) || Build.MODEL.startsWith("Pixel", true) ||
-                    hw.attBrand.equals("google", true) || (hw.attModel?.startsWith("Pixel", true) == true))
-                if (gpuOk && isQualcommGpu && claimsPixel && firstApiLevel >= 31) {
-                    hardDp += "PIF/Hardware contradiction: claims Pixel/Google (firstApi=$firstApiLevel) yet physical Vulkan GPU is Qualcomm ($gpuVendor / $gpuName)"
+                // Vulkan Physical GPU vs Pixel PIF hard contradiction:
+                // Explicitly exclude legacy Qualcomm Pixels (Pixel 1..5a codenames/models) on SDK <= 34,
+                // and unconditionally enforce on SDK >= 35 (Pixel 5a EOL'd at Android 14), so spoofing
+                // ro.product.first_api_level=30 cannot bypass!
+                if (isTensorPixelQualcommContradiction(
+                        gpuOk = gpuOk,
+                        isQualcommGpu = isQualcommGpu,
+                        sdkInt = Build.VERSION.SDK_INT,
+                        buildBrand = Build.BRAND,
+                        buildDevice = Build.DEVICE,
+                        buildProduct = Build.PRODUCT,
+                        buildModel = Build.MODEL,
+                        attBrand = hw.attBrand,
+                        attDevice = hw.attDevice,
+                        attProduct = hw.attProduct,
+                        attModel = hw.attModel,
+                        requireBothBrandAndModelForBuildOnly = false,
+                    )
+                ) {
+                    hardDp += "PIF/Hardware contradiction: claims Tensor Pixel/Google (SDK=${Build.VERSION.SDK_INT}, model=${hw.attModel ?: Build.MODEL}, firstApi=$firstApiLevel) yet physical Vulkan GPU is Qualcomm ($gpuVendor / $gpuName)"
                 }
             }
 
             // Even if dpUnsupported, still check Build Pixel vs Qualcomm Adreno GPU contradiction!
-            if (dpUnsupported && gpuOk && isQualcommGpu && firstApiLevel >= 31 &&
-                (Build.BRAND.equals("google", true) && Build.MODEL.startsWith("Pixel", true))
+            if (dpUnsupported && isTensorPixelQualcommContradiction(
+                    gpuOk = gpuOk,
+                    isQualcommGpu = isQualcommGpu,
+                    sdkInt = Build.VERSION.SDK_INT,
+                    buildBrand = Build.BRAND,
+                    buildDevice = Build.DEVICE,
+                    buildProduct = Build.PRODUCT,
+                    buildModel = Build.MODEL,
+                    requireBothBrandAndModelForBuildOnly = true,
+                )
             ) {
-                hardDp += "PIF contradiction: Build=${Build.BRAND}/${Build.MODEL} (firstApi=$firstApiLevel) yet Vulkan GPU is Qualcomm ($gpuName)"
+                hardDp += "PIF contradiction: Build=${Build.BRAND}/${Build.MODEL}/${Build.DEVICE} (SDK=${Build.VERSION.SDK_INT}, firstApi=$firstApiLevel) yet Vulkan GPU is Qualcomm ($gpuName)"
             }
 
             val rawDp = JSONObject().apply {
                 put("dpOk", dpOk)
                 put("dpUnsupported", dpUnsupported)
                 put("dpErr", dpErr)
+                put("firstApiLevel", firstApiLevel)
                 put("attBrand", hw?.attBrand ?: "")
                 put("attDevice", hw?.attDevice ?: "")
                 put("attProduct", hw?.attProduct ?: "")
@@ -1415,6 +1515,33 @@ object KeyAttestationHoneyBadger {
                     rawEvidence = rawDp,
                 )
             }
+        } else {
+            // Emit explicit UNAVAILABLE finding on SDK_INT < 31 || teeKmVer < 100 so total probe count
+            // remains a constant 53 across API 28-38!
+            val rawDp = JSONObject().apply {
+                put("dpOk", false)
+                put("dpUnsupported", true)
+                put("sdkInt", Build.VERSION.SDK_INT)
+                put("teeKmVer", teeKmVer)
+                put("firstApiLevel", firstApiLevel)
+                put("gpuOk", gpuOk)
+                put("gpuVendorId", gpuVendor)
+                put("gpuName", gpuName)
+            }.toString()
+            out += HoneyBadgerFinding(
+                id = "att_device_props_gpu",
+                domain = "attestation",
+                title = "设备属性证明与物理 GPU 一致性",
+                tier = 2,
+                score = 0,
+                verdict = "UNAVAILABLE",
+                summary = "设备不满足 API>=31 & KeyMint>=100 前置条件，跳过设备属性证明 (SDK=${Build.VERSION.SDK_INT}, kmVer=$teeKmVer)",
+                evidence = "SDK=${Build.VERSION.SDK_INT} kmVer=$teeKmVer gpu=($gpuVendor:$gpuName)",
+                code = "A3",
+                phase = 2,
+                durationUs = (System.nanoTime() - t1) / 1000L,
+                rawEvidence = rawDp,
+            )
         }
         return out
     }
@@ -1524,6 +1651,22 @@ object KeyAttestationHoneyBadger {
         }
     }
 
+    internal fun isUnprovisionedOrOfflineRkpError(error: String): Boolean {
+        if (error.isBlank()) return false
+        return error.contains("-74") ||
+            error.contains("ATTESTATION_KEYS_NOT_PROVISIONED", ignoreCase = true) ||
+            error.contains("OUT_OF_KEYS", ignoreCase = true) ||
+            error.contains("Pending internet connectivity", ignoreCase = true) ||
+            error.contains("ERROR_PENDING_INTERNET_CONNECTIVITY", ignoreCase = true) ||
+            error.contains("ERROR_ATTESTATION_KEYS_UNAVAILABLE", ignoreCase = true) ||
+            error.contains("ERROR_PERMANENTLY_UNSUPPORTED", ignoreCase = true) ||
+            error.contains("/16)") ||
+            error.contains("(22/") ||
+            error.contains("(24/") ||
+            error.contains("(25/") ||
+            error.contains("(26/")
+    }
+
     // =========================================================================
     // [A7] RootOfTrust <-> vbmeta + OEM-Safe Same-Partition SPL & K_sentinel Watchdog
     // =========================================================================
@@ -1543,14 +1686,33 @@ object KeyAttestationHoneyBadger {
         teeEc1: ProbeAttempt,
         teeRsa: ProbeAttempt,
         sbAttempt: ProbeAttempt,
+        isOfficialGoogleHw: Boolean,
+        primaryUnprovOrOffline: Boolean = false,
+        primaryErr: String = "",
     ): HoneyBadgerFinding {
         val t0 = System.nanoTime()
+        if (kd == null && rot == null && primaryUnprovOrOffline) {
+            return HoneyBadgerFinding(
+                id = "att_rot_vbmeta",
+                domain = "attestation",
+                title = "RootOfTrust 与同分区安全补丁对齐",
+                tier = 1,
+                score = 0,
+                verdict = "UNAVAILABLE",
+                summary = "设备未预置证明密钥或纯 RKP 离线待联网，跳过 RootOfTrust 校验",
+                evidence = primaryErr.take(260),
+                code = "A7",
+                phase = 2,
+                durationUs = (System.nanoTime() - t0) / 1000L,
+            )
+        }
         val hardIssues = mutableListOf<String>()
         val softIssues = mutableListOf<String>()
         var vbkEntropy = 0.0
         var vbhEntropy = 0.0
         var teeSbRotMatch = true
         var ecRsaRotMatch = true
+        var validLockedSelfSigned = false
 
         if (rot == null) {
             hardIssues += "RootOfTrust (tag 704) missing from hardwareEnforced"
@@ -1566,7 +1728,35 @@ object KeyAttestationHoneyBadger {
                 hardIssues += "RootOfTrust contradiction: deviceLocked=false yet verifiedBootState=VERIFIED (fOrange split!)"
             }
             if (!rot.deviceLocked) hardIssues += "RootOfTrust.deviceLocked == false (Bootloader unlocked)"
-            if (rot.verifiedBootState != 0) hardIssues += "RootOfTrust.verifiedBootState == $vbStateName (expected VERIFIED)"
+
+            // Locked custom-AVB ROMs (e.g., GrapheneOS / CalyxOS): when deviceLocked=true,
+            // verifiedBootState=SELF_SIGNED(1), Google hardware root, valid high-entropy VBK/VBH,
+            // and zero prop-vs-RoT contradictions, treat SELF_SIGNED as informational telemetry
+            // so A8 classifies it honestly as SELF_SIGNED_YELLOW instead of cascading into SPOOFED_YELLOW.
+            validLockedSelfSigned = isValidLockedSelfSignedCustomAvb(
+                rot = rot,
+                isOfficialGoogleHw = isOfficialGoogleHw,
+                propVbState = propVbState,
+                propFlashLocked = propFlashLocked,
+                propVbDevState = propVbDevState,
+                propVbDigest = propVbDigest,
+            )
+            if (rot.verifiedBootState == 1) {
+                if (!validLockedSelfSigned) {
+                    if (rot.deviceLocked && (
+                            propVbState.equals("orange", ignoreCase = true) ||
+                                propVbState.equals("red", ignoreCase = true) ||
+                                propFlashLocked == "0" ||
+                                propVbDevState.equals("unlocked", ignoreCase = true)
+                            )
+                    ) {
+                        hardIssues += "RootOfTrust SELF_SIGNED/locked contradicts props ($propVbState/$propFlashLocked/$propVbDevState)"
+                    }
+                    hardIssues += "RootOfTrust.verifiedBootState == $vbStateName (expected VERIFIED)"
+                }
+            } else if (rot.verifiedBootState != 0) {
+                hardIssues += "RootOfTrust.verifiedBootState == $vbStateName (expected VERIFIED)"
+            }
 
             // VBK & VBH length, all-zero, collision, and placeholder/entropy invariants
             if (rot.verifiedBootKey.size != 32 || rot.verifiedBootKey.all { it == 0.toByte() }) {
@@ -1705,6 +1895,7 @@ object KeyAttestationHoneyBadger {
         }
 
         val ev = "locked=${rot?.deviceLocked} state=$vbStateName(prop=$propVbState/$propFlashLocked/$propVbDevState) " +
+            (if (validLockedSelfSigned) "customAvb=SELF_SIGNED " else "") +
             "teeSbRot=$teeSbRotMatch ecRsaRot=$ecRsaRotMatch H(vbk=${String.format(Locale.US, "%.2f", vbkEntropy)},vbh=${String.format(Locale.US, "%.2f", vbhEntropy)}) " +
             "vbh=${vbhHex.take(16)}.. propVb=${propVbDigest.take(16)}.. " +
             "patch(os=${hw?.osPatchLevel},boot=${hw?.bootPatchLevel},vnd=${hw?.vendorPatchLevel},lead=${patchLeadDays}d)" +
@@ -1715,6 +1906,7 @@ object KeyAttestationHoneyBadger {
         val rawRot = JSONObject().apply {
             put("deviceLocked", rot?.deviceLocked)
             put("verifiedBootState", vbStateName)
+            put("selfSignedCustomAvb", validLockedSelfSigned)
             put("propVerifiedBootState", propVbState)
             put("propFlashLocked", propFlashLocked)
             put("propVbmetaDeviceState", propVbDevState)
@@ -1779,7 +1971,11 @@ object KeyAttestationHoneyBadger {
                 tier = 1,
                 score = 0,
                 verdict = "CLEAN",
-                summary = "硬件 RootOfTrust、vbmeta 摘要与同源分区安全补丁完全对齐",
+                summary = if (validLockedSelfSigned) {
+                    "已锁自定义 AVB (SELF_SIGNED_YELLOW) 硬件 RootOfTrust、vbmeta 摘要与同源补丁对齐"
+                } else {
+                    "硬件 RootOfTrust、vbmeta 摘要与同源分区安全补丁完全对齐"
+                },
                 evidence = ev,
                 code = "A7",
                 phase = 2,
@@ -2520,14 +2716,27 @@ object KeyAttestationHoneyBadger {
         }
     }
 
-    private fun formatThrowableCause(t: Throwable): String {
-        val c = t.cause ?: return ""
-        val extraCode = runCatching {
-            val errCode = runCatching { c.javaClass.getMethod("getErrorCode").invoke(c) }.getOrNull()
-            val numCode = runCatching { c.javaClass.getMethod("getNumericErrorCode").invoke(c) }.getOrNull()
-            if (errCode != null || numCode != null) "($errCode/$numCode)" else ""
-        }.getOrDefault("")
-        return " [cause=${c.javaClass.simpleName}$extraCode: ${c.message}]"
+    private fun extractKeystoreErrorCodeSuffix(t: Throwable): String = runCatching {
+        val errCode = runCatching { t.javaClass.getMethod("getErrorCode").invoke(t) }.getOrNull()
+        val numCode = runCatching { t.javaClass.getMethod("getNumericErrorCode").invoke(t) }.getOrNull()
+        if (errCode != null || numCode != null) "($errCode/$numCode)" else ""
+    }.getOrDefault("")
+
+    internal fun formatThrowableCause(t: Throwable): String {
+        val sb = StringBuilder()
+        val selfCode = extractKeystoreErrorCodeSuffix(t)
+        if (selfCode.isNotEmpty()) sb.append(selfCode)
+        var cur: Throwable? = t.cause
+        var depth = 0
+        while (cur != null && depth < 5) {
+            val extraCode = extractKeystoreErrorCodeSuffix(cur)
+            sb.append(" [cause=${cur.javaClass.simpleName}$extraCode: ${cur.message}]")
+            val next = cur.cause
+            if (next === cur) break
+            cur = next
+            depth++
+        }
+        return sb.toString()
     }
 
     private fun detectFeatureVersion(pm: PackageManager, feature: String): Int {
@@ -2615,10 +2824,195 @@ object KeyAttestationHoneyBadger {
         return parseActiveApexVersions().size
     }
 
-    private fun hasGms(pm: PackageManager): Boolean = runCatching {
-        pm.getPackageInfo("com.google.android.gms", 0)
-        true
-    }.getOrDefault(false)
+    internal fun normalizeKeyMintGeneration(ver: Int): Int = when (ver) {
+        40, 41 -> 4
+        400, 410 -> 400
+        else -> if (ver >= 100) (ver / 100) * 100 else ver
+    }
+
+    internal fun matchesHuaweiHonorOemIdentity(manufacturer: String, brand: String): Boolean {
+        val nativeMfr = readSysProp("ro.product.manufacturer")
+        val nativeBrand = readSysProp("ro.product.brand")
+        val m = nativeMfr.ifEmpty { manufacturer }.trim()
+        val b = nativeBrand.ifEmpty { brand }.trim()
+        return m.equals("HUAWEI", ignoreCase = true) ||
+            b.equals("HUAWEI", ignoreCase = true) ||
+            m.equals("HONOR", ignoreCase = true) ||
+            b.equals("HONOR", ignoreCase = true)
+    }
+
+    internal fun matchesHuaweiHonorSubject(subjectName: String): Boolean {
+        if (subjectName.isBlank()) return false
+        if (KNOWN_TEST_ROOT_MARKERS.any { subjectName.contains(it, ignoreCase = true) }) return false
+        return subjectName.contains("CN=Huawei", ignoreCase = true) ||
+            subjectName.contains("OU=Huawei CBG", ignoreCase = true) ||
+            subjectName.contains("O=Huawei", ignoreCase = true) ||
+            subjectName.contains("CN=Honor", ignoreCase = true) ||
+            subjectName.contains("OU=Honor", ignoreCase = true) ||
+            subjectName.contains("O=Honor", ignoreCase = true)
+    }
+
+    internal fun isVerifiedHuaweiHonorOemRoot(
+        manufacturer: String,
+        brand: String,
+        root: X509Certificate?,
+    ): Boolean {
+        if (root == null || !matchesHuaweiHonorOemIdentity(manufacturer, brand)) return false
+        if (root.subjectX500Principal != root.issuerX500Principal) return false
+        if (!matchesHuaweiHonorSubject(root.subjectX500Principal.name)) return false
+        if (root.basicConstraints < 0) return false
+        val alg = root.publicKey.algorithm
+        if (!alg.equals("RSA", ignoreCase = true) && !alg.equals("EC", ignoreCase = true)) return false
+        return runCatching {
+            root.verify(root.publicKey)
+            true
+        }.getOrDefault(false)
+    }
+
+    internal fun isLegacyQualcommPixel(device: String?, product: String?, model: String?): Boolean {
+        val d = device?.trim()?.lowercase(Locale.US).orEmpty()
+        val p = product?.trim()?.lowercase(Locale.US).orEmpty()
+        if (d in LEGACY_QUALCOMM_PIXEL_CODENAMES || p in LEGACY_QUALCOMM_PIXEL_CODENAMES) {
+            return true
+        }
+        val m = model?.trim().orEmpty()
+        return m.isNotEmpty() && LEGACY_QUALCOMM_PIXEL_MODEL_REGEX.matches(m)
+    }
+
+    internal fun isTensorPixelQualcommContradiction(
+        gpuOk: Boolean,
+        isQualcommGpu: Boolean,
+        sdkInt: Int,
+        buildBrand: String,
+        buildDevice: String,
+        buildProduct: String,
+        buildModel: String,
+        attBrand: String? = null,
+        attDevice: String? = null,
+        attProduct: String? = null,
+        attModel: String? = null,
+        requireBothBrandAndModelForBuildOnly: Boolean = false,
+    ): Boolean {
+        if (!gpuOk || !isQualcommGpu) return false
+        val buildClaimsPixel = if (requireBothBrandAndModelForBuildOnly) {
+            buildBrand.equals("google", ignoreCase = true) && buildModel.startsWith("Pixel", ignoreCase = true)
+        } else {
+            buildBrand.equals("google", ignoreCase = true) || buildModel.startsWith("Pixel", ignoreCase = true)
+        }
+        val attClaimsPixel = attBrand.equals("google", ignoreCase = true) ||
+            (attModel?.startsWith("Pixel", ignoreCase = true) == true)
+        if (!buildClaimsPixel && !attClaimsPixel) return false
+
+        // Pixel 5a (barbet, last Qualcomm Pixel) EOL'd at Android 14 (SDK 34).
+        // On SDK >= 35, no stock Qualcomm Pixel exists; spoofing first_api_level=30 cannot bypass!
+        if (sdkInt >= 35) return true
+
+        val legacyByBuild = isLegacyQualcommPixel(buildDevice, buildProduct, buildModel)
+        val hasAttIdentity = !attDevice.isNullOrEmpty() || !attProduct.isNullOrEmpty() || !attModel.isNullOrEmpty()
+        val legacyByAtt = isLegacyQualcommPixel(attDevice, attProduct, attModel)
+        val isLegacy = if (hasAttIdentity) (legacyByAtt && legacyByBuild) else legacyByBuild
+        return !isLegacy
+    }
+
+    internal fun isValidLockedSelfSignedCustomAvb(
+        rot: ParsedRootOfTrust,
+        isOfficialGoogleHw: Boolean,
+        propVbState: String,
+        propFlashLocked: String,
+        propVbDevState: String,
+        propVbDigest: String,
+    ): Boolean {
+        if (!rot.deviceLocked || rot.verifiedBootState != 1 || !isOfficialGoogleHw) return false
+        if (rot.verifiedBootKey.size != 32 || rot.verifiedBootKey.all { it == 0.toByte() }) return false
+        if (rot.verifiedBootKey.toSet().size <= 4 || shannonEntropyBits(rot.verifiedBootKey) < 3.5) return false
+        val vbh = rot.verifiedBootHash ?: return false
+        if (vbh.size != 32 || vbh.all { it == 0.toByte() }) return false
+        if (vbh.toSet().size <= 4 || shannonEntropyBits(vbh) < 3.5) return false
+        if (rot.verifiedBootKey.contentEquals(vbh)) return false
+
+        // Reject any prop-vs-RoT contradiction
+        if (propVbState.isNotEmpty() && !propVbState.equals("yellow", ignoreCase = true)) return false
+        if (propFlashLocked == "0") return false
+        if (propVbDevState.equals("unlocked", ignoreCase = true)) return false
+        val vbhHex = vbh.toHex()
+        if (propVbDigest.length == 64 && !propVbDigest.equals(vbhHex, ignoreCase = true)) return false
+        return true
+    }
+
+    internal fun classifyBootState(
+        rot: ParsedRootOfTrust?,
+        isOfficialGoogleHw: Boolean,
+        isOemHwRoot: Boolean,
+        crlHardHit: Boolean,
+        rkpVbMismatch: Boolean,
+        propVbState: String,
+        propFlashLocked: String,
+        propVbDevState: String,
+        anyHardBreak: Boolean,
+        isUnpinnedOemRoot: Boolean = false,
+    ): String {
+        val trustedPinnedRoot = isOfficialGoogleHw || isOemHwRoot
+        val reversePropSplit = rot != null && rot.deviceLocked && rot.verifiedBootState == 0 && (
+            propVbState.equals("orange", true) ||
+                propFlashLocked == "0" ||
+                propVbDevState.equals("unlocked", true)
+            )
+        val selfSignedPropSplit = rot != null && rot.deviceLocked && rot.verifiedBootState == 1 && (
+            (propVbState.isNotEmpty() && !propVbState.equals("yellow", true)) ||
+                propFlashLocked == "0" ||
+                propVbDevState.equals("unlocked", true)
+            )
+        val forwardPropSplit = rot != null && (!rot.deviceLocked || rot.verifiedBootState != 0) && (
+            propVbState.equals("green", true) ||
+                propFlashLocked == "1" ||
+                propVbDevState.equals("locked", true)
+            )
+
+        return when {
+            rot == null -> "UNAVAILABLE"
+            rot.verifiedBootState == 3 -> "FAILED_RED"
+            rot.deviceLocked && rot.verifiedBootState == 0 -> {
+                when {
+                    crlHardHit || rkpVbMismatch || reversePropSplit || anyHardBreak -> "SPOOFED_GREEN (eGreen)"
+                    trustedPinnedRoot -> "NATIVE_GREEN"
+                    isUnpinnedOemRoot -> "UNPINNED_OEM_ROOT"
+                    else -> "SPOOFED_GREEN (eGreen)"
+                }
+            }
+            rot.deviceLocked && rot.verifiedBootState == 1 -> {
+                when {
+                    crlHardHit || rkpVbMismatch || selfSignedPropSplit || anyHardBreak -> "SPOOFED_YELLOW"
+                    trustedPinnedRoot -> "SELF_SIGNED_YELLOW"
+                    isUnpinnedOemRoot -> "UNPINNED_OEM_ROOT"
+                    else -> "SPOOFED_YELLOW"
+                }
+            }
+            !rot.deviceLocked && rot.verifiedBootState == 1 -> "SPOOFED_YELLOW"
+            (rot.deviceLocked && rot.verifiedBootState == 2) || (!rot.deviceLocked && rot.verifiedBootState == 0) -> {
+                "FORCED_OR_SPLIT_ORANGE (fOrange)"
+            }
+            !rot.deviceLocked && rot.verifiedBootState == 2 -> {
+                when {
+                    forwardPropSplit || crlHardHit -> "FORCED_OR_SPLIT_ORANGE (fOrange)"
+                    trustedPinnedRoot -> "NATIVE_ORANGE"
+                    isUnpinnedOemRoot -> "UNPINNED_OEM_ROOT"
+                    else -> "FORCED_OR_SPLIT_ORANGE (fOrange)"
+                }
+            }
+            else -> "UNKNOWN(${rot.verifiedBootState})"
+        }
+    }
+
+    internal fun matchCrlEntry(
+        crlMap: Map<String, Pair<String, String>>,
+        serial: BigInteger,
+    ): Pair<String, String>? {
+        val hexNoZero = serial.toString(16).lowercase(Locale.US)
+        val hexBytes = serial.toByteArray().toHex()
+        val hexTrim = hexBytes.trimStart('0').ifEmpty { "0" }
+        val decStr = serial.toString(10)
+        return crlMap[hexNoZero] ?: crlMap[hexTrim] ?: crlMap[decStr] ?: crlMap[hexBytes]
+    }
 
     private fun collectAospPropSet(field: String, buildVal: String): Set<String> {
         val candidates = listOf(
@@ -2666,7 +3060,7 @@ object KeyAttestationHoneyBadger {
     // =========================================================================
     // Strict Canonical ASN.1 DER Parser for Key Attestation Extension
     // =========================================================================
-    private fun readDerTlv(buf: ByteArray, offset: Int, limit: Int): DerTlv? {
+    internal fun readDerTlv(buf: ByteArray, offset: Int, limit: Int): DerTlv? {
         if (offset < 0 || offset >= limit || limit > buf.size) return null
         var p = offset
         val b0 = buf[p++].toInt() and 0xFF
@@ -2722,7 +3116,7 @@ object KeyAttestationHoneyBadger {
         return String(buf, tlv.valueStart, tlv.valueLen, Charsets.UTF_8)
     }
 
-    private fun parseKeyDescriptionFromExtension(extOctetWrapped: ByteArray): ParsedKeyDescription {
+    internal fun parseKeyDescriptionFromExtension(extOctetWrapped: ByteArray): ParsedKeyDescription {
         val outer = readDerTlv(extOctetWrapped, 0, extOctetWrapped.size)
             ?: return malformedKd("outer octet string missing")
         if (outer.nextOffset != extOctetWrapped.size) return malformedKd("trailing bytes after outer OCTET STRING")
@@ -3010,7 +3404,7 @@ object KeyAttestationHoneyBadger {
         ProbeBridge.nativeGetSystemProperty(key)
     }.getOrDefault("")
 
-    private fun parsePatchDateUtcSec(patchDigits: String): Long? {
+    internal fun parsePatchDateUtcSec(patchDigits: String): Long? {
         val d = patchDigits.filter { it.isDigit() }
         if (d.length < 6) return null
         val y = d.substring(0, 4).toIntOrNull() ?: return null
@@ -3180,7 +3574,7 @@ object KeyAttestationHoneyBadger {
     //  - H3a: importWrappedKey differential (normal RSA WRAP_KEY ctrl vs app-attest-key-attested exp)
     //  - H4a: setMaxUsageCount(1) TEE placement differential (direct vs app-attest-key-attested)
     // =========================================================================
-    private fun derLenBytes(n: Int): ByteArray {
+    internal fun derLenBytes(n: Int): ByteArray {
         if (n < 0x80) return byteArrayOf(n.toByte())
         val tmp = ByteArrayOutputStream()
         var v = n
@@ -3192,10 +3586,10 @@ object KeyAttestationHoneyBadger {
         return byteArrayOf((0x80 or be.size).toByte()) + be
     }
 
-    private fun derTlv(tag: ByteArray, value: ByteArray): ByteArray =
+    internal fun derTlv(tag: ByteArray, value: ByteArray): ByteArray =
         tag + derLenBytes(value.size) + value
 
-    private fun derCtxTag(num: Int): ByteArray {
+    internal fun derCtxTag(num: Int): ByteArray {
         if (num < 0x1f) return byteArrayOf((0xa0 or num).toByte())
         val digits = ArrayList<Int>()
         var v = num
@@ -3224,20 +3618,20 @@ object KeyAttestationHoneyBadger {
         return if ((be[0].toInt() and 0x80) != 0) byteArrayOf(0) + be else be
     }
 
-    private fun derInt(value: Int): ByteArray = derTlv(byteArrayOf(0x02), derUintBytes(value))
+    internal fun derInt(value: Int): ByteArray = derTlv(byteArrayOf(0x02), derUintBytes(value))
 
-    private fun derOctets(bytes: ByteArray): ByteArray = derTlv(byteArrayOf(0x04), bytes)
+    internal fun derOctets(bytes: ByteArray): ByteArray = derTlv(byteArrayOf(0x04), bytes)
 
-    private fun derExplicitInt(tagNum: Int, value: Int): ByteArray =
+    internal fun derExplicitInt(tagNum: Int, value: Int): ByteArray =
         derTlv(derCtxTag(tagNum), derInt(value))
 
-    private fun derExplicitSetOfInt(tagNum: Int, vararg values: Int): ByteArray {
+    internal fun derExplicitSetOfInt(tagNum: Int, vararg values: Int): ByteArray {
         val body = ByteArrayOutputStream()
         for (v in values.sorted()) body.write(derInt(v))
         return derTlv(derCtxTag(tagNum), derTlv(byteArrayOf(0x31), body.toByteArray()))
     }
 
-    private fun derExplicitNull(tagNum: Int): ByteArray =
+    internal fun derExplicitNull(tagNum: Int): ByteArray =
         derTlv(derCtxTag(tagNum), byteArrayOf(0x05, 0x00))
 
     /**
@@ -3746,7 +4140,8 @@ object KeyAttestationHoneyBadger {
         val softIssues = mutableListOf<String>()
 
         val isOfficialGoogleHw = rootClass == "Google Official Hardware Root"
-        val isHuaweiNonGms = rootClass.startsWith("OEM_NON_GMS_ROOT")
+        val isUnpinnedOemRoot = rootClass.startsWith("UNPINNED_OEM_ROOT")
+        val isPinnedOemHwRoot = rootClass.startsWith("OEM_HARDWARE_ROOT") || rootClass.startsWith("OEM_NON_GMS_ROOT")
 
         // 1. Parse RKP ProvisioningInfo (OID 1.3.6.1.4.1.11129.2.1.30) on TEE & StrongBox chains
         val teeRkp = findRkpProvisioningInfo(teeEc1.chain) ?: findRkpProvisioningInfo(primary.chain)
@@ -3796,7 +4191,8 @@ object KeyAttestationHoneyBadger {
         val expiryIssues = mutableListOf<String>()
         var legacyRootExempt = false
 
-        val crlMap = if (!isHuaweiNonGms) loadCrlMap(context) else null
+        // Always load and check Google CRL (never skip CRL for unpinned OEM roots!)
+        val crlMap = loadCrlMap(context)
         if (crlMap != null) crlEntriesCount = crlMap.size
 
         val nowMs = System.currentTimeMillis()
@@ -3813,11 +4209,8 @@ object KeyAttestationHoneyBadger {
                 // CRL lookup using all canonical hex & decimal representations (process-cached map!)
                 if (crlMap != null) {
                     val serial = cert.serialNumber
-                    val hexNoZero = serial.toString(16).lowercase()
-                    val hexBytes = serial.toByteArray().toHex()
-                    val hexTrim = hexBytes.trimStart('0').ifEmpty { "0" }
-                    val decStr = serial.toString(10)
-                    val hitPair = crlMap[hexNoZero] ?: crlMap[hexTrim] ?: crlMap[decStr] ?: crlMap[hexBytes]
+                    val hexNoZero = serial.toString(16).lowercase(Locale.US)
+                    val hitPair = matchCrlEntry(crlMap, serial)
                     if (hitPair != null) {
                         val (st, rsn) = hitPair
                         val entryDesc = "$tag[$i]($hexNoZero)=$st:$rsn"
@@ -3912,51 +4305,23 @@ object KeyAttestationHoneyBadger {
             it.domain == "attestation" && it.tier == 1 && it.verdict == "DETECTED"
         }
         val anyHardBreak = priorAttHardBreak || hardIssues.isNotEmpty()
-        val reversePropSplit = rot != null && rot.deviceLocked && rot.verifiedBootState == 0 && (
-            propVbState.equals("orange", true) ||
-                propFlashLocked == "0" ||
-                propVbDevState.equals("unlocked", true)
-            )
-        val forwardPropSplit = rot != null && (!rot.deviceLocked || rot.verifiedBootState != 0) && (
-            propVbState.equals("green", true) ||
-                propFlashLocked == "1" ||
-                propVbDevState.equals("locked", true)
-            )
-
-        val bootStateClass = when {
-            rot == null -> "UNAVAILABLE"
-            rot.verifiedBootState == 3 -> "FAILED_RED"
-            rot.deviceLocked && rot.verifiedBootState == 0 -> {
-                if (!isOfficialGoogleHw && !isHuaweiNonGms || crlHardHit || rkpVbMismatch || reversePropSplit || anyHardBreak) {
-                    "SPOOFED_GREEN (eGreen)"
-                } else {
-                    "NATIVE_GREEN"
-                }
-            }
-            rot.deviceLocked && rot.verifiedBootState == 1 -> {
-                if (!isOfficialGoogleHw && !isHuaweiNonGms || crlHardHit || anyHardBreak) {
-                    "SPOOFED_YELLOW"
-                } else {
-                    "SELF_SIGNED_YELLOW"
-                }
-            }
-            (rot.deviceLocked && rot.verifiedBootState == 2) || (!rot.deviceLocked && rot.verifiedBootState == 0) -> {
-                "FORCED_OR_SPLIT_ORANGE (fOrange)"
-            }
-            !rot.deviceLocked && rot.verifiedBootState == 2 -> {
-                if (forwardPropSplit || crlHardHit || (!isOfficialGoogleHw && !isHuaweiNonGms)) {
-                    "FORCED_OR_SPLIT_ORANGE (fOrange)"
-                } else {
-                    "NATIVE_ORANGE"
-                }
-            }
-            else -> "UNKNOWN(${rot.verifiedBootState})"
-        }
+        val bootStateClass = classifyBootState(
+            rot = rot,
+            isOfficialGoogleHw = isOfficialGoogleHw,
+            isOemHwRoot = isPinnedOemHwRoot,
+            crlHardHit = crlHardHit,
+            rkpVbMismatch = rkpVbMismatch,
+            propVbState = propVbState,
+            propFlashLocked = propFlashLocked,
+            propVbDevState = propVbDevState,
+            anyHardBreak = anyHardBreak,
+            isUnpinnedOemRoot = isUnpinnedOemRoot,
+        )
 
         val crlStatusStr = when {
             crlHardHit -> "REVOKED_COMPROMISED (${crlHits.size})"
             crlSoftHit -> "NOTICE (${crlHits.size})"
-            isHuaweiNonGms -> "EXEMPT_NON_GMS"
+            isPinnedOemHwRoot -> "EXEMPT_OEM_ROOT"
             crlEntriesCount > 0 -> "CLEAN ($crlEntriesCount entries)"
             else -> "UNAVAILABLE"
         }
@@ -4027,6 +4392,25 @@ object KeyAttestationHoneyBadger {
                 rawEvidence = rawA8,
             )
 
+            !primary.ok || primary.chain.isEmpty() || rot == null -> HoneyBadgerFinding(
+                id = "att_rkp_crl_egreen",
+                domain = "attestation",
+                title = "远程配置、证书吊销与启动态判别",
+                tier = 1,
+                score = 0,
+                verdict = "UNAVAILABLE",
+                summary = if (priorAttHardBreak) {
+                    "证明证书链或 RootOfTrust 不可用 (bootClass=$bootStateClass)，无法完成 RKP/CRL 与启动态判别（但域 A 其他探针触发硬性破绽）"
+                } else {
+                    "证明证书链或 RootOfTrust 不可用（未预置或纯 RKP 离线待联网），跳过 RKP/CRL 与启动态判别"
+                },
+                evidence = ev,
+                code = "A8",
+                phase = 2,
+                durationUs = dur,
+                rawEvidence = rawA8,
+            )
+
             priorAttHardBreak -> HoneyBadgerFinding(
                 id = "att_rkp_crl_egreen",
                 domain = "attestation",
@@ -4035,6 +4419,21 @@ object KeyAttestationHoneyBadger {
                 score = 0,
                 verdict = "CLEAN",
                 summary = "RKP/CRL ($crlEntriesCount 条) 与 MODULE_HASH ($suppModHashStatus) 本项未见异常，但因域 A 其他探针触发硬性破绽，综合归类为 $bootStateClass",
+                evidence = ev,
+                code = "A8",
+                phase = 2,
+                durationUs = dur,
+                rawEvidence = rawA8,
+            )
+
+            isUnpinnedOemRoot -> HoneyBadgerFinding(
+                id = "att_rkp_crl_egreen",
+                domain = "attestation",
+                title = "远程配置、证书吊销与启动态判别",
+                tier = 1,
+                score = 0,
+                verdict = "CLEAN",
+                summary = "证书链归类为 $bootStateClass（OEM 硬件根尚未锚定）；Google CRL ($crlEntriesCount 条) 与 RKP/API 36 MODULE_HASH ($suppModHashStatus) 校验通过",
                 evidence = ev,
                 code = "A8",
                 phase = 2,
@@ -4067,13 +4466,13 @@ object KeyAttestationHoneyBadger {
         )
     }
 
-    private data class ParsedApi36Modules(
+    internal data class ParsedApi36Modules(
         val outerValid: Boolean,
         val setCanonicalOrder: Boolean,
         val modules: List<Pair<String, Long>>,
     )
 
-    private fun parseApi36ModulesDer(buf: ByteArray): ParsedApi36Modules {
+    internal fun parseApi36ModulesDer(buf: ByteArray): ParsedApi36Modules {
         val outer = readDerTlv(buf, 0, buf.size) ?: return ParsedApi36Modules(false, false, emptyList())
         if (outer.tagClass != 0 || (outer.tagNumber != 16 && outer.tagNumber != 17) || outer.nextOffset != buf.size) {
             return ParsedApi36Modules(false, false, emptyList())
@@ -4171,7 +4570,7 @@ object KeyAttestationHoneyBadger {
     }
 
     // Minimal zero-dependency RFC 8949 CBOR Map decoder for RKP ProvisioningInfo (OID 1.3.6.1.4.1.11129.2.1.30)
-    private fun decodeProvisioningInfoCbor(
+    internal fun decodeProvisioningInfoCbor(
         buf: ByteArray,
         certIndex: Int,
         nonCanonicalDer: Boolean,
@@ -4350,7 +4749,7 @@ object KeyAttestationHoneyBadger {
         )
     }
 
-    private fun shannonEntropyBits(bytes: ByteArray): Double {
+    internal fun shannonEntropyBits(bytes: ByteArray): Double {
         if (bytes.isEmpty()) return 0.0
         val counts = IntArray(256)
         for (b in bytes) counts[b.toInt() and 0xFF]++

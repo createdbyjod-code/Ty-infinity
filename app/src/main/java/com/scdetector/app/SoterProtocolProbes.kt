@@ -15,8 +15,12 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Base64
+import androidx.annotation.DoNotInline
+import androidx.annotation.RequiresApi
 import com.tencent.soter.core.SoterCore
 import com.tencent.soter.core.model.ConstantsSoter
+import com.tencent.soter.core.model.ISoterLogger
+import com.tencent.soter.core.model.SLogger
 import com.tencent.soter.core.model.SoterExParameters
 import com.tencent.soter.core.model.SoterPubKeyModel
 import com.tencent.soter.core.sotercore.CertSoterCore
@@ -195,33 +199,84 @@ object SoterProtocolProbes {
         }
     }
 
-    private fun collectBiometricCaps(appCtx: Context, raw: JSONObject) {
-        val fpHw = runCatching { SoterCore.isSupportBiometric(appCtx, ConstantsSoter.FINGERPRINT_AUTH) }.getOrDefault(false)
-        val fpEnrolled = runCatching { SoterCore.isSystemHasBiometric(appCtx, ConstantsSoter.FINGERPRINT_AUTH) }.getOrDefault(false)
-        val faceHw = runCatching { SoterCore.isSupportBiometric(appCtx, ConstantsSoter.FACEID_AUTH) }.getOrDefault(false)
-        val faceEnrolled = runCatching { SoterCore.isSystemHasBiometric(appCtx, ConstantsSoter.FACEID_AUTH) }.getOrDefault(false)
-        val bioAuthAvail = runCatching {
-            val bm = appCtx.getSystemService(BiometricManager::class.java)
-            if (bm == null) false
-            else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    private object NoOpSoterLogger : ISoterLogger {
+        override fun v(tag: String?, msg: String?, vararg args: Any?) = Unit
+        override fun d(tag: String?, msg: String?, vararg args: Any?) = Unit
+        override fun i(tag: String?, msg: String?, vararg args: Any?) = Unit
+        override fun w(tag: String?, msg: String?, vararg args: Any?) = Unit
+        override fun e(tag: String?, msg: String?, vararg args: Any?) = Unit
+        override fun printErrStackTrace(tag: String?, e: Throwable?, errMsg: String?) = Unit
+    }
+
+    @Volatile
+    private var soterLoggerConfigured = false
+
+    private fun ensureSoterLoggerConfigured() {
+        if (soterLoggerConfigured) return
+        if (!BuildConfig.DEBUG) {
+            runCatching { SLogger.setLogImp(NoOpSoterLogger) }
+        }
+        soterLoggerConfigured = true
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private object Api29BiometricHelper {
+        @DoNotInline
+        fun canAuthenticate(appCtx: Context): Boolean {
+            val bm = appCtx.getSystemService(BiometricManager::class.java) ?: return false
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS
             } else {
                 @Suppress("DEPRECATION")
                 bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
             }
-        }.getOrDefault(false)
-        raw.put("bioFpHw", fpHw)
-        raw.put("bioFpEnrolled", fpEnrolled)
-        raw.put("bioFaceHw", faceHw)
-        raw.put("bioFaceEnrolled", faceEnrolled)
-        raw.put("bioAuthAvail", bioAuthAvail)
+        }
     }
 
-    private fun isSimplifiedChineseLocale(appCtx: Context): Boolean {
-        val loc = appCtx.resources.configuration.locales[0] ?: Locale.getDefault()
-        if (!loc.language.equals("zh", ignoreCase = true)) return false
-        if (loc.script.equals("Hans", ignoreCase = true)) return true
-        return loc.script.isBlank() && loc.country.uppercase(Locale.US) in setOf("CN", "SG")
+    private fun hasBiometricPermission(appCtx: Context): Boolean {
+        val useBio = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            appCtx.checkSelfPermission(android.Manifest.permission.USE_BIOMETRIC) == PackageManager.PERMISSION_GRANTED
+        } else {
+            false
+        }
+        @Suppress("DEPRECATION")
+        val useFp = appCtx.checkSelfPermission(android.Manifest.permission.USE_FINGERPRINT) == PackageManager.PERMISSION_GRANTED
+        return useBio || useFp
+    }
+
+    private fun collectBiometricCaps(appCtx: Context, raw: JSONObject) {
+        val pm = appCtx.packageManager
+        // Strictly zero-permission hardware feature queries (never invokes permission-gated
+        // FingerprintManagerProxy / BiometricManager without USE_BIOMETRIC / USE_FINGERPRINT!)
+        val fpHw = runCatching { pm.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT) }.getOrDefault(false)
+        val faceHw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { pm.hasSystemFeature(PackageManager.FEATURE_FACE) }.getOrDefault(false)
+        } else {
+            false
+        }
+        val hasPerm = runCatching { hasBiometricPermission(appCtx) }.getOrDefault(false)
+        raw.put("bioFpHw", fpHw)
+        raw.put("bioFaceHw", faceHw)
+        raw.put("bioPermGranted", hasPerm)
+        if (hasPerm) {
+            val fpEnrolled = runCatching { SoterCore.isSystemHasBiometric(appCtx, ConstantsSoter.FINGERPRINT_AUTH) }.getOrDefault(false)
+            val faceEnrolled = runCatching { SoterCore.isSystemHasBiometric(appCtx, ConstantsSoter.FACEID_AUTH) }.getOrDefault(false)
+            // Guard BiometricManager (API 29+) out-of-line with @DoNotInline so minSdk 28 never hits NoClassDefFoundError!
+            val bioAuthAvail = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching { Api29BiometricHelper.canAuthenticate(appCtx) }.getOrDefault(false)
+            } else {
+                false
+            }
+            raw.put("bioFpEnrolled", fpEnrolled)
+            raw.put("bioFaceEnrolled", faceEnrolled)
+            raw.put("bioAuthAvail", bioAuthAvail)
+            raw.put("bioEnrollmentStatus", "QUERIED")
+        } else {
+            raw.put("bioFpEnrolled", "n/a(zero-perm)")
+            raw.put("bioFaceEnrolled", "n/a(zero-perm)")
+            raw.put("bioAuthAvail", "n/a(zero-perm)")
+            raw.put("bioEnrollmentStatus", "UNAVAILABLE_ZERO_PERM")
+        }
     }
 
     /**
@@ -316,7 +371,9 @@ object SoterProtocolProbes {
             if (diskApkPath.isNotEmpty()) {
                 if (svcSnap.anyRunning) {
                     hard += "只读分区存在完整 SOTER 服务 APK 且底层 HAL 运行中，但包管理器完全隐藏该包 [S11d]: $diskApkPath"
-                } else if (vintfSoterHal.isNotEmpty() && isSimplifiedChineseLocale(appCtx)) {
+                } else if (vintfSoterHal.isNotEmpty()) {
+                    // Rely on VINTF HAL + read-only SoterService.apk directly (locale-independent so
+                    // CN-ROM devices switched to English are not missed).
                     soft += "只读分区存在 SOTER 服务 APK 且 VINTF 已声明 ($vintfSoterHal)，但包管理器不可见 [S11d]: $diskApkPath"
                 }
             }
@@ -395,15 +452,33 @@ object SoterProtocolProbes {
         attTel: AttestationTelemetry,
         c3SoterDirAnom: Boolean,
         c5SoterMountAnom: Boolean,
-        d2SoterScopeSplit: Boolean,
+        d2ExactSoterSplit: Boolean,
         piSoterInstalled: Boolean = false,
+        d2GenericAppDirSplit: Boolean = false,
     ): HoneyBadgerFinding {
         val raw = runCatching { JSONObject(soterFinding.rawEvidence ?: "{}") }.getOrNull() ?: return soterFinding
         val origStatus = raw.optString("soterStatus", "UNKNOWN")
         val kmClaimsLockedGreen = attTel.deviceLocked == true &&
             attTel.verifiedBootState.equals("VERIFIED", ignoreCase = true)
-        val jointSusPathBypass = origStatus == "UNSUPPORTED" &&
-            (c3SoterDirAnom || c5SoterMountAnom || d2SoterScopeSplit || piSoterInstalled)
+
+        // Prevent false escalation on non-SOTER global devices (e.g., Pixel) that happen to trigger
+        // generic C3/C5/D2 read-only app dir anomalies: require EITHER direct SOTER proof
+        // (piSoterInstalled / d2ExactSoterSplit explicitly naming SoterService/soterserver) OR concrete
+        // SOTER service evidence (VINTF/HAL/APK/prop) in rawEvidence before escalating UNSUPPORTED -> FROZEN_OR_HIDDEN.
+        val vintfHal = raw.optString("vintfSoterHal", "").trim()
+        val halServices = raw.optJSONArray("halServices")
+        val hasHalPropEvidence = (halServices != null && halServices.length() > 0) ||
+            raw.optBoolean("halAnyRunning", false) ||
+            raw.optInt("halMaxUpdCnt", 0) > 0
+        val hasPmOrDiskApkEvidence = raw.optBoolean("s11PmFoundWithFlags", false) ||
+            raw.optString("s11DiskApkPath", "").isNotBlank() ||
+            raw.optString("s11SourceDir", "").isNotBlank()
+        val soterServiceEvidencePresent = vintfHal.isNotEmpty() || hasHalPropEvidence || hasPmOrDiskApkEvidence
+
+        val directSoterBypass = piSoterInstalled || d2ExactSoterSplit
+        val vfsWithSoterEvidence = (c3SoterDirAnom || c5SoterMountAnom || d2GenericAppDirSplit) &&
+            soterServiceEvidencePresent
+        val jointSusPathBypass = origStatus == "UNSUPPORTED" && (directSoterBypass || vfsWithSoterEvidence)
         val effectiveStatus = if (jointSusPathBypass) "FROZEN_OR_HIDDEN" else origStatus
         val jointSplit = kmClaimsLockedGreen && (effectiveStatus == "KEY_OR_TA_DAMAGED" || effectiveStatus == "FROZEN_OR_HIDDEN")
 
@@ -413,15 +488,19 @@ object SoterProtocolProbes {
         raw.put("jointKeyMintVsSoterSplit", jointSplit)
         raw.put("jointC3SoterDirAnom", c3SoterDirAnom)
         raw.put("jointC5SoterMountAnom", c5SoterMountAnom)
-        raw.put("jointD2SoterScopeSplit", d2SoterScopeSplit)
+        raw.put("jointD2SoterScopeSplit", d2ExactSoterSplit || d2GenericAppDirSplit)
+        raw.put("jointD2ExactSoterSplit", d2ExactSoterSplit)
+        raw.put("jointD2GenericAppDirSplit", d2GenericAppDirSplit)
         raw.put("jointPiSoterInstalled", piSoterInstalled)
+        raw.put("jointSoterServiceEvidence", soterServiceEvidencePresent)
         raw.put("jointSusPathSoterBypass", jointSusPathBypass)
 
         if (jointSusPathBypass) {
             val reasons = buildList {
-                if (c3SoterDirAnom) add("C3 只读系统 app 目录存在物理隐藏空洞")
-                if (c5SoterMountAnom) add("C5 系统 app 或 SOTER 路径存在异常遮蔽挂载")
-                if (d2SoterScopeSplit) add("D2 三进程对系统 app 目录或 SoterService 视野分裂")
+                if (c3SoterDirAnom && soterServiceEvidencePresent) add("C3 只读系统 app 目录存在物理隐藏空洞")
+                if (c5SoterMountAnom && soterServiceEvidencePresent) add("C5 系统 app 或 SOTER 路径存在异常遮蔽挂载")
+                if (d2ExactSoterSplit) add("D2 三进程对 SoterService 路径视野分裂")
+                if (d2GenericAppDirSplit && soterServiceEvidencePresent) add("D2 三进程对只读系统 app 目录视野分裂且存在 SOTER 证据")
                 if (piSoterInstalled) add("B16 安装会话证实 SoterService 已安装但常规包查询不可见")
             }.joinToString(" + ")
             val msg = "生物认证硬件密钥服务被隐藏伪装为未集成 [联合校验 C3/C5/D2/B16↔A11]: $reasons" +
@@ -431,7 +510,7 @@ object SoterProtocolProbes {
                 score = 70,
                 verdict = "DETECTED",
                 summary = msg,
-                evidence = soterFinding.evidence + " | JOINT_BYPASS(c3=$c3SoterDirAnom,c5=$c5SoterMountAnom,d2=$d2SoterScopeSplit,pi=$piSoterInstalled)",
+                evidence = soterFinding.evidence + " | JOINT_BYPASS(c3=$c3SoterDirAnom,c5=$c5SoterMountAnom,d2Exact=$d2ExactSoterSplit,d2Gen=$d2GenericAppDirSplit,pi=$piSoterInstalled,ev=$soterServiceEvidencePresent)",
                 rawEvidence = raw.toString(),
             )
         }
@@ -516,7 +595,7 @@ object SoterProtocolProbes {
         }
     }
 
-    private fun splitSoterBlob(blob: ByteArray): Pair<ByteArray, ByteArray>? {
+    internal fun splitSoterBlob(blob: ByteArray): Pair<ByteArray, ByteArray>? {
         if (blob.size < 5) return null
         val n = (blob[0].toInt() and 0xff) or
             ((blob[1].toInt() and 0xff) shl 8) or
@@ -571,7 +650,7 @@ object SoterProtocolProbes {
      * Pure BigInteger RSASSA-PSS / SHA-256 / MGF1-SHA256 verification with salt-length recovery.
      * Immune to hooked JCA Signature providers. Returns recovered salt length (>= 0) or -1 on failure.
      */
-    private fun pssVerifySha256(n: BigInteger, e: BigInteger, msg: ByteArray, sig: ByteArray): Int {
+    internal fun pssVerifySha256(n: BigInteger, e: BigInteger, msg: ByteArray, sig: ByteArray): Int {
         if (sig.isEmpty()) return -1
         val modBits = n.bitLength()
         if (modBits < 512) return -1
@@ -615,7 +694,7 @@ object SoterProtocolProbes {
      * - Trustonic Kinibi (e.g. MediaTek RMX5060): 33B ASCII hex string + trailing NUL ('09000000...\0').
      * - Qualcomm QSEE: 16B raw binary bytes (converted to 32-char lowercase hex).
      */
-    private fun decodeDeviceIdNormalized(data: ByteArray): String {
+    internal fun decodeDeviceIdNormalized(data: ByteArray): String {
         if (data.isEmpty()) return ""
         var end = data.size
         while (end > 0 && data[end - 1] == 0.toByte()) end--
@@ -651,7 +730,7 @@ object SoterProtocolProbes {
     }
 
     /** Compares getDeviceId() bytes (raw hex or ASCII+NUL) against ASK/AuthKey cpu_id. */
-    private fun deviceIdMatchesCpuId(rawHex: String, normId: String, cpuId: String): Boolean {
+    internal fun deviceIdMatchesCpuId(rawHex: String, normId: String, cpuId: String): Boolean {
         val c = cpuId.trim()
         if (c.isEmpty()) return true
         val cNo0x = c.removePrefix("0x").removePrefix("0X")
@@ -716,7 +795,10 @@ object SoterProtocolProbes {
         val bound = runCatching {
             appCtx.bindService(Intent(appCtx, ProbeIsolatedService::class.java), conn, Context.BIND_AUTO_CREATE)
         }.getOrDefault(false)
-        if (!bound) return JSONObject().put("ok", false).put("err", "iso_bind_false")
+        if (!bound) {
+            runCatching { appCtx.unbindService(conn) }
+            return JSONObject().put("ok", false).put("err", "iso_bind_false")
+        }
         return try {
             if (!latch.await(3, TimeUnit.SECONDS)) {
                 JSONObject().put("ok", false).put("err", "iso_bind_timeout")
@@ -747,6 +829,25 @@ object SoterProtocolProbes {
     @Volatile
     private var cachedVintfSoterHal: String? = null
 
+    internal fun matchVintfSoterHalFamilies(xmlTexts: List<String>): String {
+        val families = linkedSetOf<String>()
+        for (rawTxt in xmlTexts) {
+            val txt = xmlCommentRegex.replace(rawTxt, "")
+            if (txt.contains("vendor.qti.hardware.soter")) families.add("qti")
+            if (txt.contains("vendor.trustonic.soter") || txt.contains("vendor.trustonic.hardware.soter")) {
+                families.add("trustonic")
+            }
+            if (txt.contains("vendor.samsung.hardware.security.soter")) families.add("samsung")
+            if (txt.contains("vendor.microtrust.hardware.soter")) families.add("microtrust")
+            if (txt.contains("vendor.mediatek.hardware.soter")) families.add("mediatek")
+            if (txt.contains("vendor.trustkernel.hardware.soter")) families.add("trustkernel")
+            if (txt.contains("vendor.xiaomi.hardware.soterservice")) families.add("xiaomi")
+            if (txt.contains("ISoter") || txt.contains(".soter")) families.add("other")
+        }
+        val priority = listOf("qti", "trustonic", "samsung", "microtrust", "mediatek", "trustkernel", "xiaomi", "other")
+        return priority.firstOrNull { it in families }.orEmpty()
+    }
+
     /**
      * Reads declared SOTER HAL vendor family from non-root readable VINTF manifests
      * using deterministic family priority (independent of File.listFiles() ordering).
@@ -759,26 +860,16 @@ object SoterProtocolProbes {
             File("/vendor/etc/vintf"),
             File("/odm/etc/vintf"),
         )
-        val families = linkedSetOf<String>()
+        val xmlTexts = mutableListOf<String>()
         for (d in dirs) {
             val files = runCatching { d.listFiles() }.getOrNull() ?: continue
             for (f in files) {
                 if (!f.isFile || !f.name.endsWith(".xml")) continue
                 val rawTxt = runCatching { f.readText() }.getOrNull() ?: continue
-                val txt = xmlCommentRegex.replace(rawTxt, "")
-                if (txt.contains("vendor.qti.hardware.soter")) families.add("qti")
-                if (txt.contains("vendor.trustonic.soter") || txt.contains("vendor.trustonic.hardware.soter")) {
-                    families.add("trustonic")
-                }
-                if (txt.contains("vendor.microtrust.hardware.soter")) families.add("microtrust")
-                if (txt.contains("vendor.mediatek.hardware.soter")) families.add("mediatek")
-                if (txt.contains("vendor.trustkernel.hardware.soter")) families.add("trustkernel")
-                if (txt.contains("vendor.xiaomi.hardware.soterservice")) families.add("xiaomi")
-                if (txt.contains("ISoter") || txt.contains(".soter")) families.add("other")
+                xmlTexts += rawTxt
             }
         }
-        val priority = listOf("qti", "trustonic", "microtrust", "mediatek", "trustkernel", "xiaomi", "other")
-        val found = priority.firstOrNull { it in families }.orEmpty()
+        val found = matchVintfSoterHalFamilies(xmlTexts)
         cachedVintfSoterHal = found
         return found
     }
@@ -1010,6 +1101,8 @@ object SoterProtocolProbes {
 
     fun run(context: Context): HoneyBadgerFinding {
         val t0 = System.nanoTime()
+        // Install NoOpSoterLogger on Release BEFORE loading SoterCore (prevents ASK/AuthKey JSON logcat leak!)
+        ensureSoterLoggerConfigured()
         val appCtx = context.applicationContext
         val myUid = Process.myUid()
         val vintfSoterHal = scanVintfSoterHal()
@@ -1040,6 +1133,7 @@ object SoterProtocolProbes {
         }.getOrDefault(false)
 
         if (!bindAttempt) {
+            runCatching { appCtx.unbindService(conn) }
             val svcSnap = readSoterSvcProps()
             return inspectUnboundDowngrade(appCtx, vintfSoterHal, svcSnap, "bind_false", t0)
         }

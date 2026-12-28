@@ -119,7 +119,34 @@ object UpdateChecker {
     private fun JSONObject.optCleanString(key: String, fallback: String = ""): String =
         if (!has(key) || isNull(key)) fallback else optString(key, fallback).trim()
 
-    private fun parseUpdateJson(j: JSONObject): UpdateInfo {
+    internal fun isAbiCompatible(
+        abiSpec: String,
+        supportedAbis: Array<String> = runCatching { Build.SUPPORTED_ABIS }.getOrNull() ?: emptyArray(),
+    ): Boolean {
+        val trimmed = abiSpec.trim()
+        if (trimmed.isEmpty()) return true
+        val tokens = trimmed.split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return true
+        if (tokens.any {
+                it.equals("multiabi", ignoreCase = true) ||
+                    it.equals("universal", ignoreCase = true) ||
+                    it == "*"
+            }
+        ) {
+            return true
+        }
+        return tokens.any { token ->
+            supportedAbis.any { it.equals(token, ignoreCase = true) }
+        }
+    }
+
+    internal fun parseUpdateJson(
+        j: JSONObject,
+        deviceSdkInt: Int = Build.VERSION.SDK_INT,
+        supportedAbis: Array<String> = runCatching { Build.SUPPORTED_ABIS }.getOrNull() ?: emptyArray(),
+    ): UpdateInfo {
         val cl = j.optJSONObject("changelog")
         fun parseList(arr: JSONArray?): List<String> {
             if (arr == null) return emptyList()
@@ -138,8 +165,7 @@ object UpdateChecker {
         val rawReleaseUrl = j.optCleanString("releaseUrl", RELEASES_URL)
         val minSdk = j.optInt("minSdk", 28)
         val abi = j.optCleanString("abi", "arm64-v8a")
-        val compatible = (Build.VERSION.SDK_INT >= minSdk) &&
-            (abi.isEmpty() || Build.SUPPORTED_ABIS.any { it.equals(abi, ignoreCase = true) })
+        val compatible = (deviceSdkInt >= minSdk) && isAbiCompatible(abi, supportedAbis)
 
         return UpdateInfo(
             version = version,

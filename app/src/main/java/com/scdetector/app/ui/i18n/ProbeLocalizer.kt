@@ -4,7 +4,7 @@ import android.content.res.Configuration
 import com.scdetector.app.HoneyBadgerFinding
 
 /**
- * Provides clean bilingual (English / Simplified Chinese) localization for all 50 probe titles
+ * Provides clean bilingual (English / Simplified Chinese) localization for all 53 probe titles
  * and user-facing probe summaries, automatically following the active system Locale while keeping
  * raw forensic evidence strings intact.
  */
@@ -212,14 +212,29 @@ object ProbeLocalizer {
         }
         if (!containsCjk(raw)) return raw
         return when (finding.verdict) {
-            "CLEAN" -> {
-                if (finding.id == "att_sentinel_immutability" && raw.contains("初始化")) {
+            "CLEAN" -> when {
+                finding.id == "att_sentinel_immutability" && raw.contains("初始化") ->
                     "Initialized persistent sentinel anchor (future sessions will verify immutability)."
-                } else {
-                    englishCleanSummaries[finding.id] ?: "All invariant checks passed for ${finding.id}."
-                }
+                finding.id == "att_rkp_crl_egreen" && raw.contains("SPOOFED_GREEN") ->
+                    "RKP, Google CRL, and API 36 MODULE_HASH passed locally, but another Domain A hard break downgraded classification to SPOOFED_GREEN (eGreen)."
+                finding.id == "att_rkp_crl_egreen" && raw.contains("UNPINNED_OEM_ROOT") ->
+                    "RKP, Google CRL, and API 36 MODULE_HASH passed, but the hardware root is unpinned — classified as UNPINNED_OEM_ROOT (not NATIVE_GREEN)."
+                finding.id == "att_rkp_crl_egreen" && raw.contains("其他探针触发硬性破绽") ->
+                    "RKP, Google CRL, and API 36 MODULE_HASH passed locally, but another Domain A probe hit a hard anomaly (boot-state classification downgraded)."
+                finding.id == "att_rot_vbmeta" && raw.contains("SELF_SIGNED_YELLOW") ->
+                    "Locked custom-AVB (SELF_SIGNED_YELLOW) hardware RootOfTrust, vbmeta digests, and co-partition security patch levels align."
+                finding.id == "tosya_kernel_hiding" &&
+                    (raw.contains("全局同级 UID 优先级阻断") || raw.contains("已由 B6 负责检出")) ->
+                    "No selective per-UID hiding detected (global blanket peer-UID getpriority blocking observed; handled by B6)."
+                else -> englishCleanSummaries[finding.id] ?: "All invariant checks passed for ${finding.id}."
             }
-            "UNAVAILABLE" -> "Probe unavailable or skipped on this device/ROM (see evidence & raw telemetry below)."
+            "UNAVAILABLE" -> when {
+                finding.id == "att_chain_root" && raw.contains("UNPINNED_OEM_ROOT") ->
+                    "Chain signatures and CA constraints passed, but Huawei/Honor OEM root SHA-256 is not yet pinned (UNPINNED_OEM_ROOT)."
+                finding.id == "att_rkp_crl_egreen" && raw.contains("UNPINNED_OEM_ROOT") ->
+                    "Hardware root is unpinned (UNPINNED_OEM_ROOT); RKP/CRL/boot-state root verification unavailable."
+                else -> "Probe unavailable or skipped on this device/ROM (see evidence & raw telemetry below)."
+            }
             "SUSPICIOUS" -> "Heuristic signal triggered (+${finding.score}); inspect core evidence & raw telemetry below."
             else -> "Hard invariant anomaly detected (T${finding.tier}, +${finding.score}); inspect core evidence & raw telemetry below."
         }

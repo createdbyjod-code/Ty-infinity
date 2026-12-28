@@ -138,6 +138,40 @@ object HmaRemoteHoneyBadger {
         }
     }
 
+    internal enum class B7AdbSplitAction {
+        NONE,
+        SKIP_API37,
+        SKIP_EMULATOR,
+        API36_TELEMETRY_ONLY,
+        TIER1_DETECTED,
+    }
+
+    internal fun isQemuEmulator(roKernelQemu: String, roBootQemu: String): Boolean =
+        roKernelQemu.trim() == "1" || roBootQemu.trim() == "1"
+
+    internal fun evaluateB7AdbSplit(
+        sdkInt: Int,
+        isEmulator: Boolean,
+        adbEnabled: Int,
+        adbWifi: Int,
+        initSvcAdbd: String,
+        usbAdb: Boolean,
+        devSettingsEnabled: Int,
+    ): B7AdbSplitAction {
+        if (sdkInt >= 37) return B7AdbSplitAction.SKIP_API37
+        if (isEmulator) return B7AdbSplitAction.SKIP_EMULATOR
+        val splitPresent = adbEnabled == 0 && adbWifi == 0 && (initSvcAdbd == "running" || usbAdb)
+        if (!splitPresent) return B7AdbSplitAction.NONE
+        if (sdkInt == 36) {
+            return if (usbAdb && devSettingsEnabled == 1) {
+                B7AdbSplitAction.TIER1_DETECTED
+            } else {
+                B7AdbSplitAction.API36_TELEMETRY_ONLY
+            }
+        }
+        return B7AdbSplitAction.TIER1_DETECTED
+    }
+
     /**
      * [B7] SettingsProvider <-> Bionic init.svc.adbd & Sticky USB_STATE Split-Brain
      *      + InstallSourceInfo Signature Closure (Android 13-18 safe).
@@ -156,32 +190,61 @@ object HmaRemoteHoneyBadger {
         // 7A: Settings.Global.ADB_ENABLED vs native Bionic /dev/__properties__ init.svc.adbd & Sticky USB_STATE
         var adbEnabled = runCatching { Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, -1) }.getOrDefault(-1)
         var adbWifi = runCatching { Settings.Global.getInt(cr, "adb_wifi_enabled", 0) }.getOrDefault(0)
+        var devSettingsEnabled = runCatching {
+            Settings.Global.getInt(cr, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, -1)
+        }.getOrDefault(-1)
         var initSvcAdbd = readSysProp("init.svc.adbd")
+        val isEmulator = isQemuEmulator(readSysProp("ro.kernel.qemu"), readSysProp("ro.boot.qemu"))
 
-        val usbSticky = runCatching {
+        fun readUsbAdbSticky(): Boolean = runCatching {
             ContextCompat.registerReceiver(
                 context,
                 null,
                 IntentFilter("android.hardware.usb.action.USB_STATE"),
                 ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
-        }.getOrNull()
-        val usbAdb = usbSticky?.getBooleanExtra("adb", false) == true
+            )?.getBooleanExtra("adb", false) == true
+        }.getOrDefault(false)
 
-        // On Android 17 (API 37 / A17 QPR3+), SettingsProvider intentionally redacts ADB_ENABLED /
-        // adb_wifi_enabled to 0 for non-privileged apps even when USB debugging is legitimately active!
-        // Skip the cross-channel ADB_ENABLED==0 check on API >= 37 (still keep call() vs query() & InstallSource).
+        var usbAdb = readUsbAdbSticky()
+
+        // On Android 17 (API 37+), SettingsProvider redacts ADB_ENABLED / adb_wifi_enabled to 0.
+        // On AVD emulators (QEMU pipe), adbd legitimately runs with ADB_ENABLED=0.
+        // On Android 16 QPR2/3 (API 36), require BOTH usbAdb==true AND DEVELOPMENT_SETTINGS_ENABLED==1
+        // to escalate ADB_ENABLED==0 to Tier-1 (otherwise retain telemetry only).
         val adbRedactedApi37 = Build.VERSION.SDK_INT >= 37
-        if (!adbRedactedApi37 && adbEnabled == 0 && adbWifi == 0 && (initSvcAdbd == "running" || usbAdb)) {
-            // Re-verify once after 80ms to eliminate transient USB-toggle teardown race on clean devices
+        var adbSplitAction = evaluateB7AdbSplit(
+            sdkInt = Build.VERSION.SDK_INT,
+            isEmulator = isEmulator,
+            adbEnabled = adbEnabled,
+            adbWifi = adbWifi,
+            initSvcAdbd = initSvcAdbd,
+            usbAdb = usbAdb,
+            devSettingsEnabled = devSettingsEnabled,
+        )
+        if (adbSplitAction == B7AdbSplitAction.TIER1_DETECTED) {
+            // Re-verify once after 80ms (including sticky USB_STATE) to eliminate transient USB-toggle teardown race
             runCatching { Thread.sleep(80) }
             adbEnabled = runCatching { Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, -1) }.getOrDefault(-1)
             adbWifi = runCatching { Settings.Global.getInt(cr, "adb_wifi_enabled", 0) }.getOrDefault(0)
+            devSettingsEnabled = runCatching {
+                Settings.Global.getInt(cr, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, -1)
+            }.getOrDefault(-1)
             initSvcAdbd = readSysProp("init.svc.adbd")
-            if (adbEnabled == 0 && adbWifi == 0 && (initSvcAdbd == "running" || usbAdb)) {
-                hard += "SettingsProvider split-brain: ADB_ENABLED=0 yet init.svc.adbd='$initSvcAdbd' usbAdb=$usbAdb"
+            usbAdb = readUsbAdbSticky()
+            adbSplitAction = evaluateB7AdbSplit(
+                sdkInt = Build.VERSION.SDK_INT,
+                isEmulator = isEmulator,
+                adbEnabled = adbEnabled,
+                adbWifi = adbWifi,
+                initSvcAdbd = initSvcAdbd,
+                usbAdb = usbAdb,
+                devSettingsEnabled = devSettingsEnabled,
+            )
+            if (adbSplitAction == B7AdbSplitAction.TIER1_DETECTED) {
+                hard += "SettingsProvider split-brain: ADB_ENABLED=0 yet init.svc.adbd='$initSvcAdbd' usbAdb=$usbAdb devSet=$devSettingsEnabled"
             }
         }
+        val adbApi36TelemetryOnly = (adbSplitAction == B7AdbSplitAction.API36_TELEMETRY_ONLY)
 
         // Compare Settings.Global call() path vs ContentResolver.query() path on adb_enabled
         val callAdb = runCatching { Settings.Global.getString(cr, Settings.Global.ADB_ENABLED) }.getOrNull()
@@ -263,7 +326,11 @@ object HmaRemoteHoneyBadger {
         val raw = JSONObject().apply {
             put("adbEnabled", adbEnabled)
             put("adbWifi", adbWifi)
+            put("devSettingsEnabled", devSettingsEnabled)
+            put("isEmulator", isEmulator)
             put("adbRedactedApi37", adbRedactedApi37)
+            put("adbApi36TelemetryOnly", adbApi36TelemetryOnly)
+            put("adbSplitAction", adbSplitAction.name)
             put("initSvcAdbd", initSvcAdbd)
             put("usbAdb", usbAdb)
             put("callAdb", callAdb ?: "")
@@ -276,8 +343,10 @@ object HmaRemoteHoneyBadger {
             put("ownSigMismatch", ownSigMismatch)
         }.toString()
 
-        val ev = "adb(settings=$adbEnabled,wifi=$adbWifi,adbd=$initSvcAdbd,usb=$usbAdb,q=$queryAdb" +
-            (if (adbRedactedApi37) ",api37Redact=true" else "") + ") " +
+        val ev = "adb(settings=$adbEnabled,wifi=$adbWifi,dev=$devSettingsEnabled,adbd=$initSvcAdbd,usb=$usbAdb,q=$queryAdb" +
+            (if (isEmulator) ",emu=true" else "") +
+            (if (adbRedactedApi37) ",api37Redact=true" else "") +
+            (if (adbApi36TelemetryOnly) ",api36TelOnly=true" else "") + ") " +
             "installSrc(sysChecked=$sysPkgsChecked,spoofed=$sysPkgSpoofed,own=$ownInstallerNew)" +
             if (hard.isNotEmpty()) " | ERR=${hard.joinToString("; ")}" else ""
 

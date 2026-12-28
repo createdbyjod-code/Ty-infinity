@@ -75,7 +75,6 @@ class HbAppComponentFactory : AppComponentFactory() {
 }
 
 abstract class BaseEarlyIoService : Service() {
-    private val activeBinds = AtomicInteger(0)
 
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -92,25 +91,33 @@ abstract class BaseEarlyIoService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder {
+        bindGeneration.incrementAndGet()
         activeBinds.incrementAndGet()
         return binder
     }
 
     override fun onRebind(intent: Intent?) {
+        bindGeneration.incrementAndGet()
         activeBinds.incrementAndGet()
         super.onRebind(intent)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        if (activeBinds.decrementAndGet() <= 0) {
+        val genAtUnbind = bindGeneration.get()
+        if (activeBinds.updateAndGet { maxOf(0, it - 1) } <= 0) {
             Thread {
                 runCatching { Thread.sleep(150) }
-                if (activeBinds.get() <= 0) {
+                if (activeBinds.get() <= 0 && bindGeneration.get() == genAtUnbind) {
                     Process.killProcess(Process.myPid())
                 }
             }.start()
         }
         return false
+    }
+
+    companion object {
+        private val activeBinds = AtomicInteger(0)
+        private val bindGeneration = AtomicInteger(0)
     }
 }
 
@@ -148,28 +155,26 @@ object EarlyIoProbeRunner {
         }.getOrDefault(false)
 
         var raw: String? = null
-        if (bound) {
-            try {
-                if (latch.await(5, TimeUnit.SECONDS)) {
-                    val svc = binderRef.get()
-                    if (svc != null) {
-                        val data = Parcel.obtain()
-                        val reply = Parcel.obtain()
-                        try {
-                            svc.transact(TX_GET_EARLY_IO, data, reply, 0)
-                            reply.readException()
-                            raw = reply.readString()
-                        } catch (t: Throwable) {
-                            raw = JSONObject().put("error", t.message ?: t.javaClass.simpleName).toString()
-                        } finally {
-                            data.recycle()
-                            reply.recycle()
-                        }
+        try {
+            if (bound && latch.await(5, TimeUnit.SECONDS)) {
+                val svc = binderRef.get()
+                if (svc != null) {
+                    val data = Parcel.obtain()
+                    val reply = Parcel.obtain()
+                    try {
+                        svc.transact(TX_GET_EARLY_IO, data, reply, 0)
+                        reply.readException()
+                        raw = reply.readString()
+                    } catch (t: Throwable) {
+                        raw = JSONObject().put("error", t.message ?: t.javaClass.simpleName).toString()
+                    } finally {
+                        data.recycle()
+                        reply.recycle()
                     }
                 }
-            } finally {
-                runCatching { appCtx.unbindService(conn) }
             }
+        } finally {
+            runCatching { appCtx.unbindService(conn) }
         }
         return raw
     }
@@ -272,6 +277,20 @@ object EarlyIoProbeRunner {
         )
     }
 
+    internal fun resolveEarlyIoVerdict(
+        normOk: Boolean,
+        isoOk: Boolean,
+        ioctlAvail: Boolean,
+        nameLenMismatch: Boolean,
+        hasSuspiciousReason: Boolean,
+        normNameLen: Int = 46,
+    ): String = when {
+        hasSuspiciousReason -> "SUSPICIOUS"
+        !normOk && !isoOk && !ioctlAvail -> "UNAVAILABLE"
+        !(normOk && isoOk) || nameLenMismatch || normNameLen <= 0 -> "UNAVAILABLE"
+        else -> "CLEAN"
+    }
+
     fun run(context: Context): HoneyBadgerFinding {
         val t0 = System.nanoTime()
 
@@ -306,6 +325,7 @@ object EarlyIoProbeRunner {
 
         val confirmedShortWrite = r1.shortWriteHandshakeHit && (r2?.shortWriteHandshakeHit == true) && r2FreshPids
         val confirmedGhostWrite = r1.ghostThreadWriteHit && (r2?.ghostThreadWriteHit == true) && r2FreshPids
+        val nameLenMismatch = r1.normNameLen != r1.isoNameLen
 
         val nm = r1.norm.optJSONObject("main") ?: JSONObject()
         val im = r1.iso.optJSONObject("main") ?: JSONObject()
@@ -321,6 +341,7 @@ object EarlyIoProbeRunner {
             put("deltaIpcWchar", r1.dIpcWchar)
             put("avgBytesPerExtraW", String.format(java.util.Locale.US, "%.1f", r1.avgBytesPerExtraW).toDouble())
             put("procNameLens", "${r1.normNameLen}/${r1.isoNameLen}")
+            put("nameLenMismatch", nameLenMismatch)
             put("deltaVolCtx", r1.dVolCtx)
             put("deltaMinflt", r1.dMinflt)
             put("normGhostSyscr", r1.normGhostSyscr)
@@ -358,7 +379,7 @@ object EarlyIoProbeRunner {
             ""
         }
         val ev = "main(norm=${nm.optLong("syscr")}/${nm.optLong("syscw")} vs iso=${im.optLong("syscr")}/${im.optLong("syscw")}, " +
-            "dR=${r1.dSyscr}, dW=${r1.dSyscw}, dIpcR=${r1.dIpcRchar}B, dIpcW=${r1.dIpcWchar}B, avgW=${String.format(java.util.Locale.US, "%.1f", r1.avgBytesPerExtraW)}B/w, nameLen=${r1.normNameLen}/${r1.isoNameLen})$r2Tag | " +
+            "dR=${r1.dSyscr}, dW=${r1.dSyscw}, dIpcR=${r1.dIpcRchar}B, dIpcW=${r1.dIpcWchar}B, avgW=${String.format(java.util.Locale.US, "%.1f", r1.avgBytesPerExtraW)}B/w, nameLen=${r1.normNameLen}/${r1.isoNameLen}${if (nameLenMismatch) "[MISMATCH]" else ""})$r2Tag | " +
             "ghost(norm=${r1.normGhostSyscr}/${r1.normGhostSyscw}, iso=${r1.isoGhostSyscr}/${r1.isoGhostSyscw}) | " +
             "aux(dVolCtx=${r1.dVolCtx}, dMinflt=${r1.dMinflt}, maxFd=${na.optInt("maxFd")}/${ia.optInt("maxFd")}) | " +
             "ioctl(avail=$ioctlAvail, t1=${t1.optLong("extraSyscr")}/${t1.optLong("extraSyscw")}, t2=${t2.optLong("extraSyscr")}/${t2.optLong("extraSyscw")})"
@@ -376,15 +397,32 @@ object EarlyIoProbeRunner {
             suspReasons += "极早主线程检出双向二进制短写 IPC 握手 (2/2 轮冷启: dR=+${r1.dSyscr}/+$r2dR, dW=+${r1.dSyscw}/+$r2dW, avgW=${String.format(java.util.Locale.US, "%.1f", r1.avgBytesPerExtraW)}B/w)"
         }
 
-        return when {
-            !r1.normOk && !r1.isoOk && !ioctlAvail -> HoneyBadgerFinding(
+        val verdict = resolveEarlyIoVerdict(
+            normOk = r1.normOk,
+            isoOk = r1.isoOk,
+            ioctlAvail = ioctlAvail,
+            nameLenMismatch = nameLenMismatch,
+            hasSuspiciousReason = suspReasons.isNotEmpty(),
+            normNameLen = r1.normNameLen,
+        )
+        return when (verdict) {
+            "UNAVAILABLE" -> HoneyBadgerFinding(
                 id = "early_io_accounting",
                 domain = "zygisk_mem",
                 title = "进程早期读写记账与通道自检",
                 tier = 2,
                 score = 0,
                 verdict = "UNAVAILABLE",
-                summary = "内核 task_io_accounting (/proc/self/task/io) 在当前沙盒不可读，跳过采集",
+                summary = when {
+                    nameLenMismatch && r1.normOk && r1.isoOk ->
+                        "正常/隔离对比进程名长度失配 (${r1.normNameLen}/${r1.isoNameLen})，Scheme A 无法对齐且 Scheme B/C 未触发异常，降级为不可用"
+                    !(r1.normOk && r1.isoOk) && ioctlAvail ->
+                        "Scheme A/B 跨进程早期 I/O 采样未完成 (normOk=${r1.normOk}, isoOk=${r1.isoOk})，虽 Scheme C 纯 ioctl 自检通过但整体降级为不可用"
+                    r1.normNameLen <= 0 && (r1.normOk || r1.isoOk || ioctlAvail) ->
+                        "对比进程名长度采样无效 (${r1.normNameLen}/${r1.isoNameLen})，Scheme A/B 无法完成对齐，降级为不可用"
+                    else ->
+                        "内核 task_io_accounting (/proc/self/task/io) 在当前沙盒不可读，跳过采集"
+                },
                 evidence = ev,
                 code = "B15",
                 phase = 5,
@@ -393,7 +431,7 @@ object EarlyIoProbeRunner {
                 rawEvidence = rawCombined,
             )
 
-            suspReasons.isNotEmpty() -> HoneyBadgerFinding(
+            "SUSPICIOUS" -> HoneyBadgerFinding(
                 id = "early_io_accounting",
                 domain = "zygisk_mem",
                 title = "进程早期读写记账与通道自检",

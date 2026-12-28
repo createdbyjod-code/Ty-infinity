@@ -1,22 +1,24 @@
 {
-  "version": "2.4.10",
-  "versionCode": 250,
-  "tag": "v2.4.10",
+  "version": "2.5.0",
+  "versionCode": 251,
+  "tag": "v2.5.0",
   "releaseDate": "2026-12-28",
   "minSdk": 28,
   "abi": "arm64-v8a",
-  "apkName": "HoneypotDetector-v2.4.10-arm64-v8a.apk",
-  "apkUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/download/v2.4.10/HoneypotDetector-v2.4.10-arm64-v8a.apk",
-  "releaseUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/tag/v2.4.10",
-  "sha256": "b50c73fc9ffb4129daaf90fd1d622aef9e016cded2619b2773cd067344e55d24",
+  "apkName": "HoneypotDetector-v2.5.0-arm64-v8a.apk",
+  "apkUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/download/v2.5.0/HoneypotDetector-v2.5.0-arm64-v8a.apk",
+  "releaseUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/tag/v2.5.0",
+  "sha256": "ef7a15fa4fb3503c055ae07579d0b8b66d35408d7a46c714f429f84815181115",
   "changelog": {
     "zh": [
-      "修复小米/红米联发科平台（如 Redmi 2604FRK1EC / HyperOS 4 / MT6993 / ut_TEE 2.8.0 + Goodix）上 [A11] S2 非零缓存指纹标识误报（UNAUTH_NONZERO_FID）：对非高通原厂 TEE 返回且通过 AuthKey RSASSA-PSS 验签、challenge 与调用者 UID 一致性、真实 TEE/指纹标识及合法数值 fid 的回执新增 STOCK_UNAUTH_CACHED_FID（CLEAN）分支",
-      "收紧 [A11] S2 双向防绕过边界：将 VINTF SOTER HAL 探测升级为无枚举顺序依赖的固定优先级并显式识别 vendor.xiaomi.hardware.soterservice；双向拦截 TEE_HAL_MISMATCH（非高通 HAL 声称 QSEE/QTEE 或高通 HAL 声称非 QSEE），高通平台未认证出签（含非零/空 fid）继续保持 Tier 1 拦截，同时在 S4 空回执中显式标注 redacted=true"
+      "新增 [B16] 安装会话包存在性与侧载记录闭环审计（总探针数升至 53 项，零权限、零 <queries>、零安装弹窗）：通道 1 采用 PackageInstaller MODE_INHERIT_EXISTING 10 字节无效负载校验短路差异，配备扫描前残留会话清理、三点正负自校准（未通过自动降级 UNAVAILABLE）、单共享 BroadcastReceiver + 3 路有界并发与 4.0s 硬预算、命中近邻复核（0% 误报），扫描分层高危与伴生包名名单",
+      "融合 GitHub Issue #2（感谢 @QiuVQ67 贡献与底层逆向分析）提出的欧加系（ColorOS / Realme UI）Settings.Secure.debug_package 零权限侧载记录作为 [B16] 通道 2，严格按分层高危/伴生名单匹配（普通侧载应用零误报）",
+      "联动升级 [A11] 反隐藏闭环至四路联合校验（C3 + C5 + D2 + B16 ↔ A11）：经 com.android.settings 系统锚点校准后探测 com.tencent.soter.soterserver，即使在 EXT4 等设备上被路径屏蔽与包管理器隐藏伪装不支持 SOTER 也可穿透检出，并同步展示于 Markdown 报告 3.1 节"
     ],
     "en": [
-      "Fixed [A11] S2 false positive (UNAUTH_NONZERO_FID) on Xiaomi/Redmi MediaTek devices (e.g. Redmi 2604FRK1EC / HyperOS 4 / MT6993 / ut_TEE 2.8.0 + Goodix): added STOCK_UNAUTH_CACHED_FID (CLEAN) for non-QTI vendor TEEs returning a valid AuthKey RSASSA-PSS signed receipt with matching challenge/UID, real TEE/sensor labels, and a numeric cached fid",
-      "Tightened [A11] S2 anti-bypass boundaries: upgraded VINTF SOTER HAL discovery to order-independent priority with explicit vendor.xiaomi.hardware.soterservice recognition; enforced bidirectional TEE_HAL_MISMATCH (blocking non-QSEE spoofing on QTI HALs as well as QSEE claims on non-QTI HALs); kept Tier-1 rejection for unauthenticated signing on QTI/QSEE; and annotated empty S4 replies with redacted=true"
+      "Added [B16] Package Installer Session & Sideload Ledger Audit (53 probes total; zero permissions, zero <queries>, zero install dialogs): Channel 1 uses the PackageInstaller MODE_INHERIT_EXISTING 10-byte invalid-payload validation short-circuit with pre-scan stale-session cleanup, 3-point positive/dual-negative self-calibration (cleanly degrading to UNAVAILABLE if patched), a single shared RECEIVER_NOT_EXPORTED BroadcastReceiver with 3-way bounded pipelining & 4.0s cap, and per-hit near-miss confirmation (0% FP) across curated tiered risk packages",
+      "Integrated the zero-permission Oplus / ColorOS Settings.Secure.debug_package sideload ledger contributed by @QiuVQ67 in GitHub Issue #2 as [B16] Channel 2, matched strictly against tiered risk packages with 0% FP on benign sideloaded apps",
+      "Upgraded [A11] joint anti-hiding corroboration to 4 independent pillars (C3 + C5 + D2 + B16 ↔ A11): after calibrating system-app behavior via com.android.settings, probes com.tencent.soter.soterserver so hidden SOTER services are caught even on EXT4 devices and surfaced in Markdown report Section 3.1"
     ]
   }
 }

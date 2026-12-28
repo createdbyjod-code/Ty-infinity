@@ -1,4 +1,4 @@
-# Honeypot Detector v2.4 架构设计、蜜罐探针原理与兼容性详解
+# Honeypot Detector v2.5 架构设计、蜜罐探针原理与兼容性详解
 
 **简体中文** · [English](ARCHITECTURE_AND_PROBES.en.md) · [繁體中文](ARCHITECTURE_AND_PROBES.zh-TW.md) · [日本語](ARCHITECTURE_AND_PROBES.ja.md)
 
@@ -17,7 +17,7 @@
 3. 对自身 UID 调用 `setpriority(PRIO_USER, my_uid, +10)` 会永久降低本进程调度优先级（改传 `-20` 可在 `find_user()` 之后因权限不足返回 `-EACCES`，达到零副作用的等效观测）；
 4. 并发 `Signature.initSign()` 的硬件槽位压测若先于常规密钥证明运行，会触发安全芯片 LRU 驱逐，干扰正常密钥操作。
 
-因此 `v2.4.10` 在 [hb_engine.c](../native-core/src/hb_engine.c)、[hb_snapshot.c](../native-core/src/hb_snapshot.c) 与 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中强制实施以下拓扑序：Phase 0–1 先冻结现场，再由 `HoneypotViewModel` 并发扇出独立的 Binder / 隔离进程引擎，兼顾零自污染与 50%–70% 提速。
+因此 `v2.5.0` 在 [hb_engine.c](../native-core/src/hb_engine.c)、[hb_snapshot.c](../native-core/src/hb_snapshot.c) 与 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中强制实施以下拓扑序：Phase 0–1 先冻结现场，再由 `HoneypotViewModel` 并发扇出独立的 Binder / 隔离进程引擎，兼顾零自污染与 50%–70% 提速。
 
 | 阶段 | 模式 | 执行内容与隔离机制 | 消费的检测项 |
 | :--- | :--- | :--- | :--- |
@@ -27,7 +27,7 @@
 | **Phase 2** | 归拢式 | 一次生成标准密钥矩阵（TEE EC×2 / RSA-2048 / StrongBox EC / 证明密钥 / 设备属性 / 哨兵密钥），并执行只读的运行时、包管理与设置审计（吊销列表与 VINTF 进程级缓存） | `A1`, `A2`, `A3`, `A7`, `A8`, `B7`, `B8`, `B8A` |
 | **Phase 3** | 分段式 | 低副作用单点检测：`A4`（原生密钥库接口）、`B11`（编译守护抽象套接字）、`C2`（一次性子进程零 `malloc` 映射 + 写权限）、`C4`（`renameat2`）、`C9`（文件事件监控底层设备号 / 节点 / 句柄）、`B6`（`setpriority(-20)` + 主动上下文切换锁步 + 锚点 UID）、`D2S`（安全强制模式） | `A4`, `B11`, `C2`, `C4`, `C9`, `B6`, `D2S` |
 | **Phase 4** | 分段式 | 高副作用强隔离：密钥检测严格串行 `A6 → A5 → A9 → A10`（`finally` 中排空全部操作句柄并删除临时别名）；`D4`（绑核读 `MIDR_EL1`）、`D1A`（`PROT_NONE` 哨兵页 + `SIGSYS`）、`D5`（32MB 冷页 + 负长度截断，零 `malloc`）、`B14`（绑 `CPU 0` 的 4 对 ABBA 采样 + 64 次标定与 1.5s 硬超时）各自运行于独立的一次性 `fork()` 子进程 | `A6`, `A5`, `A9`, `A10`, `D4`, `D1A`, `D5`, `B14` |
-| **Phase 5** | 分段式 | 跨进程隔离（后台线程 Binder IPC，不阻塞主线程）：`A11` 在主进程与隔离进程双视角执行；`B2` 在短命无界面进程 `:probe_b2` 中执行；`B15` 在名称等长（46 字节）的极早无界面进程中执行；`B9` / `B13` / `D1` / `D2` 在系统合法的隔离孵化器（`u:r:app_zygote:s0`）与隔离进程（`u:r:isolated_app:s0`）中执行 | `A11`, `B2`, `B9`, `B13`, `B15`, `D1`, `D2` |
+| **Phase 5** | 分段式 | 跨进程隔离与异步通道（后台线程 IPC，不阻塞主线程）：`A11` 在主进程与隔离进程双视角执行；`B2` 在短命无界面进程 `:probe_b2` 中执行；`B15` 在名称等长（46 字节）的极早无界面进程中执行；`B16` 异步执行安装会话存在性与侧载记录闭环；`B9` / `B13` / `D1` / `D2` 在系统合法的隔离孵化器（`u:r:app_zygote:s0`）与隔离进程（`u:r:isolated_app:s0`）中执行 | `A11`, `B2`, `B9`, `B13`, `B15`, `B16`, `D1`, `D2` |
 
 ---
 
@@ -86,9 +86,9 @@
   - **`S5` / `S6` / `S7`**：调用者 UID 回显、AuthKey←ASK 签名链，以及「服务已绑定存活 ↔ 包管理器可见 ↔ `Os.lstat` 路径存在」的可见性闭环。
   - **`S8`**：安全环境（TA）存活判定——`ASK` 导出失败、`initSigh` 失败，或 `initSigh` 未成功且 `getDeviceId()` 返回明确负值错误码时判为 `KEY_OR_TA_DAMAGED`；旧接口返回空值（如小米 `ISoterService v2`）不计入。
   - **`S9` / `S10a` / `S10b` / `S11a–S11d`**：官方 SDK 与原始 Binder 交叉核验；经 Bionic `prop_area` 审计底层 HAL 服务状态与异常高频重启（Android 14+ 不可读时静默降级）；服务未绑定时审计用户冻结（`DISABLED_USER`）、禁用、未安装与只读磁盘 APK 直读。
-  - **联合反隐藏**：当本项单独看是「不支持」，但 `C3`（只读系统 `app` 目录出现隐藏空洞）、`C5`（系统 `app` / SOTER 路径出现遮蔽挂载）或 `D2`（三进程对 `/system_ext/app`、`/product/app` 或 `SoterService.apk` 视野分裂）任一成立时，升级为 Tier 1 `DETECTED (+70)`（`FROZEN_OR_HIDDEN`），并标记硬件密钥证明与 SOTER 之间的信任根分裂。
+  - **联合反隐藏**：当本项单独看是「不支持」，但 `C3`（只读系统 `app` 目录出现隐藏空洞）、`C5`（系统 `app` / SOTER 路径出现遮蔽挂载）、`D2`（三进程对 `/system_ext/app`、`/product/app` 或 `SoterService.apk` 视野分裂）或 `B16`（安装会话证实 `SoterService` 已安装）任一成立时，升级为 Tier 1 `DETECTED (+70)`（`FROZEN_OR_HIDDEN`），并标记硬件密钥证明与 SOTER 之间的信任根分裂。
 
-### 域 B：运行时、进程空间与系统服务（21 项）
+### 域 B：运行时、进程空间与系统服务（22 项）
 
 - **`B1` 核心共享库脏页、RELRO 与 BTI 完整性（`elf_smaps_relro_bti`）**
   - 只针对 6 个 Zygote 预加载核心库（`app_process64`、`libc.so`、`libandroid_runtime.so`、`libart.so`、`libbinder.so`、`linker64`），核验 `r-xp` 段 `Private_Dirty == 0 && Shared_Dirty == 0 && Anonymous == 0`、精确 `PT_GNU_RELRO` 区间零私有脏页，以及 ARMv9 BTI `PT_NOTE` 与 `VmFlags: bt` 一致。
@@ -130,6 +130,10 @@
 - **`B15` 进程早期读写记账与通道自检（`early_io_accounting`，Tier 2）**
   - 基于 Linux `task_io_accounting`（`copy_process()` 清零、只增不减、用户态不可抹除），在 `HbAppComponentFactory.instantiateClassLoader()`（早于所有 `ContentProvider` 与 `Application.onCreate`）采样；Release 包采样瞬间临时 `prctl(PR_SET_DUMPABLE, 1)` 并立即还原以读取 `/proc/self/task/<pid>/io`。
   - 三层判据：① 纯 `ioctl` Binder 调用零增量自校准；② 内核 `signal->ioac` 已退出线程守恒差；③ 名称等长（46/46 字节）普通进程与隔离进程主线程的双向二进制短写密度（`dSyscr >= 5 && dSyscw >= 4 && dWriteBytes == 0`，平均每次写入 `<= 28` 字节以区别厂商 `logd` 文本日志的 40–150+ 字节），并以 2/2 轮全新 PID 冷启动复核。
+- **`B16` 安装会话包存在性与侧载记录闭环审计（`pkg_installer_oracle`）**
+  - **通道 1（增量安装会话校验短路）**：以 `PackageInstaller.SessionParams(MODE_INHERIT_EXISTING)` 暂存 10 字节无效内容 `"not an apk"` 到 `"base.apk"` 并 `commit`（零权限、零 `<queries>`、零安装确认弹窗）。`system_server` 异步线程以系统身份先查基包是否存在、再解析暂存文件，未安装返回 `INSTALL_FAILED_INVALID_APK (-2, Missing existing base package)`，已安装则进入解析阶段返回 `INSTALL_PARSE_FAILED_NOT_APK (-100)`。
+  - **生产级自校准与防误报**：扫描前清理本 UID 残留会话；先对本 App（阳性）与两个不存在对照（阴性）做三点自校准，仅在阴性一致且阳性分化时启用批量扫描（若系统已修补则优雅降级为「不可用」）；单共享 `RECEIVER_NOT_EXPORTED` 接收器按 `sessionId` 多路复用 + 3 路有界并发 + 4.0s 硬超时；命中任意分层风险包必经近邻不存在对照复核；并通过 `com.android.settings` 校准系统包后探测 `com.tencent.soter.soterserver` 供 `A11` 四路联合反隐藏。
+  - **通道 2（厂商只读侧载记录，致谢社区 Issue `#2`）**：零权限读取欧加系 `Settings.Secure.debug_package` 侧载包名列表，严格仅与分层高危/伴生包名单比对（普通侧载软件零误报；非适用机型自动忽略）。
 
 ### 域 C：挂载拓扑与文件系统（9 项）
 

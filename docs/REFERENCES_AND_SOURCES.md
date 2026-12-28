@@ -14,8 +14,9 @@
      - 内置 2016–2026 Google 官方硬件认证根证书 DER SHA-256 指纹（包含 2016/2022 RSA-4096 Root、2019 EC P-384 Root、2025 `Key Attestation CA1` EC P-384、2026 `PQC Key Attestation CA1`）；
      - Android Key Attestation ASN.1 DER 扩展（`OID 1.3.6.1.4.1.11129.2.1.17`）规范、`Tag 724 MODULE_HASH` 位于 `softwareEnforced`（兼容 `hardwareEnforced`）的 VTS 约束、Android ≤ 15 `Tag 709 UnknownPackage` 豁免逻辑，以及 TEE 与 StrongBox 跨代版本号（如 KeyMint 400 vs 300）合法性依据。
 2. **AOSP 系统框架、Bionic 与 Keystore2 / KeyMint 参考源码**
-   - 来源：`platform/bionic`、`platform/system/security/keystore2`、`platform/system/keymint`、`platform/system/sepolicy`、`platform/system/core/init`
+   - 来源：`platform/frameworks/base`、`platform/bionic`、`platform/system/security/keystore2`、`platform/system/keymint`、`platform/system/sepolicy`、`platform/system/core/init`
    - 借鉴内容：
+     - `frameworks/base/services/core/java/com/android/server/pm/PackageInstallerSession.java`（`MODE_INHERIT_EXISTING` 会话提交前校验路径中对不存在包名与已安装包名返回差异分支的行为边界）；
      - Bionic `libc/bionic/atexit.cpp`（`AtexitArray` 24 字节条目布局与按页大小 `g_pg / 24` 触发的 `recompact()` 阈值）；
      - Bionic `linker/linker_soinfo.h` 与 `LinkerBlockAllocator`（`[anon:linker_alloc]`、`solist_head` 与 16KB 兼容加载模式）；
      - Bionic `system_properties/prop_info.h` 与 `PropertyInfoArea`（`/dev/__properties__/property_info` 二进制头版本校验、`prop_info::serial` 的 `kLongFlag = 1 << 16` 与更新计数位域）；
@@ -49,6 +50,8 @@
   - 借鉴了小米设备偶发 `-74 (ATTESTATION_KEYS_NOT_PROVISIONED)`、国行天玑未预置 RKP StrongBox、联发科 KeyMint 3.0 `K_attest` X.509 模板特异行为、三星 Knox / 无 GMS 华为设备根证书差异、RKP `ProvisioningInfo (OID .30)` 判 StrongBox（避免强制 Subject 字样误报）以及 Google 旧根 `f92009e853b6b045` 过期豁免等真实量产机经验。
 - **Google 官方 Key Attestation 吊销列表（`https://android.googleapis.com/attestation/status`）与 API 36 `KeyStoreManager` 规范**：
   - 在 `app/src/main/assets/attestation_status_snapshot.json` 内置公开离线 CRL 快照（1,822 条吊销序列号），并依据 Android 16/17 公开规范集成 `getSupplementaryAttestationInfo(MODULE_HASH)` 校验。
+- **社区贡献与 Issue 提案致谢**：
+  - 感谢 **[@QiuVQ67](https://github.com/QiuVQ67)** 在 [Issue #2](https://github.com/mingzun09/Honeypot-Detector/issues/2) 中提出并详尽分析的 Oplus/ColorOS `Settings.Secure.debug_package` 零权限侧载包名记录通道，该通道已于 `v2.5.0` 集成至 `[B16]` 双通道包可见性与侧载审计探针。
 
 ---
 

@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🍯 Honeypot Detector (`v2.4.10`)
+# 🍯 Honeypot Detector (`v2.5.0`)
 
 **Deterministic Honeypot Probe & System Integrity Research Framework for Non-Root Android 13–18 Sandboxes**
 
@@ -11,7 +11,7 @@
 [![Page Size](https://img.shields.io/badge/Page%20Size-4KB%20%2F%2016KB%20Aligned-6750A4?style=flat-square)](https://developer.android.com/guide/practices/page-sizes)
 [![Sandbox](https://img.shields.io/badge/Sandbox-Non--Root%20%C2%B7%20Seccomp%3D2-0B57D0?style=flat-square)](#1-architecture--zero-pollution-6-phase-pipeline)
 [![UI](https://img.shields.io/badge/UI-Material%203%20Expressive%20%C2%B7%20EN%2FZH%20%C2%B7%20DayNight-D97706?style=flat-square)](#3-client-experience--structured-markdown-reports)
-[![Probes](https://img.shields.io/badge/Probes-52%20Honeypot%20Invariants-126B56?style=flat-square)](#2-four-technical-domains--52-probe-matrix)
+[![Probes](https://img.shields.io/badge/Probes-53%20Honeypot%20Invariants-126B56?style=flat-square)](#2-four-technical-domains--53-probe-matrix)
 [![License](https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square)](LICENSE)
 [![Attribution](https://img.shields.io/badge/Generated%20by-Gemini%20Neon%20(Research%20Only)-8B5CF6?style=flat-square)](#disclaimer--attribution)
 
@@ -27,8 +27,8 @@
 
 ## Highlights
 
-- **Zero-privilege sandbox**: Runs inside a standard app sandbox (no root, no special permissions); all 52 checks run fully offline. The network permission is used only when you manually tap *Check Updates* in Settings (HTTPS only, GitHub hosts only, 64KB cap). Supports Android 13–18, 4KB / 16KB page sizes, and ARMv8–v9.
-- **Deterministic "honeypot" invariants**: No package/path blacklists and no noisy global timing. Every check targets a contradiction that should be *impossible* in a stock system — if it shows up, the runtime environment has been altered. All 52 check titles use neutral anomaly descriptions (e.g. "Mount Topology, Mount-ID Gaps & Overlay Audit") rather than naming any specific tool.
+- **Zero-privilege sandbox**: Runs inside a standard app sandbox (no root, no special permissions); all 53 checks run fully offline. The network permission is used only when you manually tap *Check Updates* in Settings (HTTPS only, GitHub hosts only, 64KB cap). Supports Android 13–18, 4KB / 16KB page sizes, and ARMv8–v9.
+- **Deterministic "honeypot" invariants**: No broad blacklists or noisy global timing; every check relies on contradictions that should never occur in a stock system or self-calibrated deterministic channels. All 53 check titles use neutral anomaly descriptions (e.g. "Mount Topology, Mount-ID Gaps & Overlay Audit") rather than naming any specific tool.
 - **Full forensics, traceable verdicts**: Every check outputs a summary, a core evidence string, and all raw sampled fields (`rawEvidence`) for review and further analysis.
 - **Offline certificate chain & hardware key verification**: Bundles Google official hardware attestation roots (2016–2026, including the post-quantum root) and an offline snapshot of 1,822 official revocation entries; integrates the official SOTER SDK for biometric hardware keys; classifies boot state into 6 categories (native green, spoofed green, forced orange, etc.).
 - **Modern Material 3 Expressive client**: Collapsed cards that expand to full forensics, system-following EN/ZH UI, three theme modes with dynamic color, and one-tap structured `.md` report export.
@@ -37,7 +37,7 @@
 
 ## 1. Architecture & Zero-Pollution 6-Phase Pipeline
 
-Running checks in arbitrary order makes them interfere with each other (an early `fork()` changes memory page state, an early library load changes linker state, and concurrent hardware key operations evict each other's slots). `v2.4.10` therefore orders all checks into 6 phases by side-effect level: the first two phases "freeze the scene" with read-only sampling, later phases run checks with side effects, and anything that alters process state runs in a disposable child process or a separate process.
+Running checks in arbitrary order makes them interfere with each other (an early `fork()` changes memory page state, an early library load changes linker state, and concurrent hardware key operations evict each other's slots). `v2.5.0` therefore orders all checks into 6 phases by side-effect level: the first two phases "freeze the scene" with read-only sampling, later phases run checks with side effects, and anything that alters process state runs in a disposable child process or a separate process.
 
 ```mermaid
 flowchart TD
@@ -53,7 +53,7 @@ flowchart TD
 
 ---
 
-## 2. Four Technical Domains & 52-Probe Matrix
+## 2. Four Technical Domains & 53-Probe Matrix
 
 > Full principles, source references, and fallback boundaries: [docs/ARCHITECTURE_AND_PROBES.en.md](docs/ARCHITECTURE_AND_PROBES.en.md). The "Check" column matches the card titles and display IDs shown in the app.
 
@@ -74,9 +74,9 @@ flowchart TD
 | **A8** | RKP Provisioning, CRL & Boot-State Classification (`att_rkp_crl_egreen`) | P2 | Parses the server-signed boot state from remote key provisioning, checks the offline revocation list and module hashes, and classifies boot state into 6 categories. |
 | **A9** | Keystore2 Operation Handle & Exception Chain Audit (`att_binder_lifecycle`) | P4 | Observes abort/finish flow, exception message format, rejection of early-boot-only keys and crypto latency floors to catch synthetic proxy keystores. |
 | **A10** | Key Characteristics Closure & Wrapped-Import Differential (`att_char_wrap_diff`) | P4 | Compares certificate claims with the keystore's recorded hardware characteristics, and uses wrapped-key import and single-use differentials to catch chain tampering. |
-| **A11** | Biometric Key Service Protocol & Boundary Audit (`biometric_key_protocol`) | P5 | Integrates the official SOTER SDK to verify the biometric hardware key signing root, rejection of unauthenticated signing, parameter bounds, device ID consistency and trusted app liveness; tolerates legitimate vendor differences and works with C3 / C5 / D2 to detect a hidden service disguised as "unsupported". |
+| **A11** | Biometric Key Service Protocol & Boundary Audit (`biometric_key_protocol`) | P5 | Integrates the official SOTER SDK to verify the biometric hardware key signing root, rejection of unauthenticated signing, parameter bounds, device ID consistency and trusted app liveness; tolerates legitimate vendor differences and works with C3 / C5 / D2 / B16 to detect a hidden service disguised as "unsupported". |
 
-### Domain B: Runtime, Process Memory & System Services (21 checks)
+### Domain B: Runtime, Process Memory & System Services (22 checks)
 
 | Code | Check (Display ID) | Phase | How It Works |
 | :--- | :--- | :---: | :--- |
@@ -101,6 +101,7 @@ flowchart TD
 | **B13** | Isolated Profile Mirror & Live Cgroup Consistency (`isolated_profile_cgroup`) | P5 | From an isolated process, compares app profile and data directories, and live process groups with priority queries, to catch per-app selective hiding (no false positives from uninstall leftovers). |
 | **B14** | User Priority Threshold Boundary Step Anomaly (`prio_threshold_step`) | P4 | Symmetric timing samples for absent UIDs on both sides of the 10000 boundary reveal response steps caused by selective rules (heuristic, with a 1.5s timeout guard). |
 | **B15** | Early Process I/O Accounting & Channel Audit (`early_io_accounting`) | P5 | Compares kernel I/O counters at the earliest startup moment between equal-name-length normal and isolated processes to reveal extra binary short-write handshakes (heuristic, vendor log noise filtered). |
+| **B16** | Package Installer Session & Sideload Ledger Audit (`pkg_installer_oracle`) | P5 | Combines a zero-permission incremental install-session validation oracle (3-point calibration + near-miss confirmation, zero UI) with vendor read-only sideload records to verify high-risk privileged/hooking managers and corroborate A11 anti-hiding. |
 
 ### Domain C: Mount Topology & File System (9 checks)
 
@@ -134,8 +135,8 @@ flowchart TD
 ## 3. Client Experience & Structured Markdown Reports
 
 - **Compact cards, full forensics**: Cards start collapsed for a clean overview; tapping any check reveals its full summary, core evidence and every raw field with no truncation. Anomaly cards also start collapsed.
-- **Bilingual UI & themes**: The UI and all 52 check titles/summaries follow the system language (EN/ZH, with Android 13+ per-app language support); System / Light / Dark themes plus Material You dynamic color.
-- **Structured `.md` reports**: One-tap Markdown export with environment overview, per-domain summary, hardware key attestation telemetry, biometric hardware key health telemetry, pinned anomaly details, the 52-check matrix and a collapsible raw-evidence appendix; raw JSON can also be copied.
+- **Bilingual UI & themes**: The UI and all 53 check titles/summaries follow the system language (EN/ZH, with Android 13+ per-app language support); System / Light / Dark themes plus Material You dynamic color.
+- **Structured `.md` reports**: One-tap Markdown export with environment overview, per-domain summary, hardware key attestation telemetry, biometric hardware key health telemetry, pinned anomaly details, the 53-check matrix and a collapsible raw-evidence appendix; raw JSON can also be copied.
 - **Manual update check**: Settings can fetch the repository [update.json](update.json) to check for new versions and copy the full SHA-256 checksum.
 
 ---

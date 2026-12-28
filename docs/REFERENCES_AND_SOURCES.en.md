@@ -14,8 +14,9 @@
      - Embedded 2016–2026 Google Official Hardware Attestation Root DER SHA-256 fingerprints (2016/2022 RSA-4096 Roots, 2019 EC P-384 Root, 2025 `Key Attestation CA1` EC P-384, and 2026 `PQC Key Attestation CA1`);
      - Android Key Attestation ASN.1 DER extension (`OID 1.3.6.1.4.1.11129.2.1.17`) specification, `Tag 724 MODULE_HASH` placement in `softwareEnforced` (with `hardwareEnforced` compatibility), Android ≤ 15 `Tag 709 UnknownPackage` exemption, and legitimate cross-generation TEE vs StrongBox versions (e.g. KeyMint 400 vs 300).
 2. **AOSP Framework, Bionic, Keystore2 / KeyMint & SEPolicy Sources**
-   - Source: `platform/bionic`, `platform/system/security/keystore2`, `platform/system/keymint`, `platform/system/sepolicy`, `platform/system/core/init`
+   - Source: `platform/frameworks/base`, `platform/bionic`, `platform/system/security/keystore2`, `platform/system/keymint`, `platform/system/sepolicy`, `platform/system/core/init`
    - Referenced elements:
+     - `frameworks/base/services/core/java/com/android/server/pm/PackageInstallerSession.java` (`MODE_INHERIT_EXISTING` pre-commit validation branch distinguishing absent vs installed target packages);
      - Bionic `libc/bionic/atexit.cpp` (`AtexitArray` 24-byte layout and page-scaled `g_pg / 24` `recompact()` thresholds);
      - Bionic `linker/linker_soinfo.h` & `LinkerBlockAllocator` (`[anon:linker_alloc]`, `solist_head`, and 16KB compatibility mode);
      - Bionic `system_properties/prop_info.h` & `PropertyInfoArea` (`/dev/__properties__/property_info` binary header validation, `prop_info::serial` `kLongFlag = 1 << 16`, and update-count bitfields);
@@ -49,6 +50,8 @@ When designing cross-OEM structural whitelists, noise-reduction guards, and boun
   - Xiaomi occasional `-74 (ATTESTATION_KEYS_NOT_PROVISIONED)`, CN-ROM MediaTek unprovisioned RKP StrongBox, MediaTek KeyMint 3.0 `K_attest` X.509 quirk, Samsung Knox / Huawei non-GMS root differences, RKP `ProvisioningInfo (OID .30)` StrongBox identification, and Google legacy root `f92009e853b6b045` non-leaf expiry exemption.
 - **Google Official Key Attestation Revocation List (`https://android.googleapis.com/attestation/status`) & API 36 `KeyStoreManager` specification**:
   - Offline CRL snapshot bundled at `app/src/main/assets/attestation_status_snapshot.json` (1,822 revoked serials) and Android 16/17 `getSupplementaryAttestationInfo(MODULE_HASH)` verification.
+- **Community Contributions & Issue Proposals**:
+  - Special thanks to **[@QiuVQ67](https://github.com/QiuVQ67)** ([Issue #2](https://github.com/mingzun09/Honeypot-Detector/issues/2)) for discovering and analyzing the Oplus/ColorOS `Settings.Secure.debug_package` zero-permission sideload package ledger, integrated in `v2.5.0` as Channel 2 of probe `[B16]`.
 
 ---
 

@@ -12,8 +12,8 @@
    - 來源：`android/keyattestation`（`roots.json`、`ConstraintConfig.kt`、`Extension.kt` 及公開多機型測試規範）
    - 借鏡內容：內建 2016–2026 Google 官方硬體認證根證書 DER SHA-256 指紋（含 2025 `Key Attestation CA1` 與 2026 `PQC Key Attestation CA1`）、ASN.1 DER 擴展（`OID 1.3.6.1.4.1.11129.2.1.17`）、`Tag 724 MODULE_HASH` 規則、Android ≤ 15 `Tag 709` 豁免及 TEE 與 StrongBox 跨代版本號合法性。
 2. **AOSP 系統框架、Bionic 與 Keystore2 / KeyMint 參考原始碼**
-   - 來源：`platform/bionic`、`platform/system/security/keystore2`、`platform/system/keymint`、`platform/system/sepolicy`、`platform/system/core/init`
-   - 借鏡內容：`atexit.cpp` 24B 條目佈局與 `g_pg / 24` 重壓實閾值、`LinkerBlockAllocator`、`/dev/__properties__/property_info` 二進位結構與 `prop_info::serial` 位域、`SECCOMP_ALLOWLIST` 邊界、`private/app_zygote.te` 與 Stable AIDL 元事務編碼（`0x00ffffff` / `0x00fffffe`）。
+   - 來源：`platform/frameworks/base`、`platform/bionic`、`platform/system/security/keystore2`、`platform/system/keymint`、`platform/system/sepolicy`、`platform/system/core/init`
+   - 借鏡內容：`PackageInstallerSession.java`（`MODE_INHERIT_EXISTING` 提交前校驗邊界）、`atexit.cpp` 24B 條目佈局與 `g_pg / 24` 重壓實閾值、`LinkerBlockAllocator`、`/dev/__properties__/property_info` 二進位結構與 `prop_info::serial` 位域、`SECCOMP_ALLOWLIST` 邊界、`private/app_zygote.te` 與 Stable AIDL 元事務編碼（`0x00ffffff` / `0x00fffffe`）。
 3. **Linux Kernel 5.10–6.18+（含 Android GKI）子系統原始碼**
    - 借鏡內容：`fs/erofs/{inode,dir}.c`（含 `sizeof(struct erofs_dirent) == 12` 位元組閉合）、`kernel/seccomp.c`（`SECCOMP_RET_USER_NOTIF` `wait_for_completion_interruptible` 觸發 `nvcsw++`）、`fs/stat.c`（`STATX_ATTR_MOUNT_ROOT = 0x2000` 與 Linux 6.8+ `STATX_MNT_ID_UNIQUE = 0x4000`）、`fs/f2fs/file.c`、`fs/namei.c`（`do_renameat2` `-EXDEV` 先於 `-EROFS`）、`fs/exec.c`、`fs/proc/task_mmu.c`、`fs/notify/{fdinfo,inotify/inotify_user}.c`（`sdev = (major << 20) | minor` 與 `fhandle-bytes`）、`kernel/cgroup/cgroup.c`、`security/selinux/{selinuxfs,status}.c` 與 `mm/shmem.c`。
 
@@ -25,6 +25,7 @@
 - **`reveny/Android-Native-Root-Detector` 公開 Issue**：借鏡 OPLUS ColorOS `/system_ext/*/oplusex/*`、`/product/*` `overlay-overlay` 與 `/mnt/opex` 合法掛載案例，提煉出四條件只讀 `overlay` 結構白名單。
 - **`vvb2060/KeyAttestation` 與 `eltavine/Duck-Detector-Refactoring` 公開倉庫與 Issue**：借鏡小米 `-74`、國行天璣未預置 RKP StrongBox、聯發科 KeyMint 3.0 `K_attest` 模板特異行為、三星 Knox / 華為無 GMS 根差異、RKP `OID .30` 與 Google 舊根 `f92009e853b6b045` 過期豁免。
 - **Google 官方 Key Attestation 吊銷清單（`https://android.googleapis.com/attestation/status`）與 API 36 `KeyStoreManager` 規範**：內建 `assets/attestation_status_snapshot.json`（1,822 筆）與 `getSupplementaryAttestationInfo(MODULE_HASH)` 校驗。
+- **社群貢獻與 Issue 提案致謝**：感謝 **[@QiuVQ67](https://github.com/QiuVQ67)** 於 [Issue #2](https://github.com/mingzun09/Honeypot-Detector/issues/2) 提出並詳盡分析 Oplus/ColorOS `Settings.Secure.debug_package` 零權限側載套件記錄通道，已於 `v2.5.0` 整合至 `[B16]` 探針。
 
 ---
 

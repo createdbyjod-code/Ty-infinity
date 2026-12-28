@@ -1,4 +1,4 @@
-# Honeypot Detector v2.4 Architecture, Honeypot Probe Principles & Compatibility Guide
+# Honeypot Detector v2.5 Architecture, Honeypot Probe Principles & Compatibility Guide
 
 [简体中文](ARCHITECTURE_AND_PROBES.md) · **English** · [繁體中文](ARCHITECTURE_AND_PROBES.zh-TW.md) · [日本語](ARCHITECTURE_AND_PROBES.ja.md)
 
@@ -17,7 +17,7 @@ Inside a non-root app sandbox, running checks in arbitrary order causes severe *
 3. Calling `setpriority(PRIO_USER, my_uid, +10)` on one's own UID permanently lowers scheduling priority (passing `-20` instead fails with `-EACCES` *after* `find_user()`, giving an equivalent zero-side-effect observation);
 4. Concurrent `Signature.initSign()` hardware-slot stress before standard key attestation can trigger secure-element LRU eviction and disturb normal key operations.
 
-Accordingly, `v2.4.10` enforces the following order across [hb_engine.c](../native-core/src/hb_engine.c), [hb_snapshot.c](../native-core/src/hb_snapshot.c), and [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt): Phase 0–1 freeze the scene first, then `HoneypotViewModel` fans out independent Binder / isolated-process engines concurrently for a 50%–70% speedup with zero self-pollution.
+Accordingly, `v2.5.0` enforces the following order across [hb_engine.c](../native-core/src/hb_engine.c), [hb_snapshot.c](../native-core/src/hb_snapshot.c), and [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt): Phase 0–1 freeze the scene first, then `HoneypotViewModel` fans out independent Binder / isolated-process engines concurrently for a 50%–70% speedup with zero self-pollution.
 
 | Phase | Mode | Execution & Isolation | Checks Served |
 | :--- | :--- | :--- | :--- |
@@ -27,7 +27,7 @@ Accordingly, `v2.4.10` enforces the following order across [hb_engine.c](../nati
 | **Phase 2** | Consolidated | Generates the standard key matrix once (TEE EC×2 / RSA-2048 / StrongBox EC / attest key / device properties / sentinel key) and runs read-only runtime, package manager, and settings audits (revocation list and VINTF cached per process) | `A1`, `A2`, `A3`, `A7`, `A8`, `B7`, `B8`, `B8A` |
 | **Phase 3** | Segmented | Low side-effect targeted checks: `A4` (native keystore interface), `B11` (compiler daemon abstract socket), `C2` (zero-`malloc` disposable child mapping + write check), `C4` (`renameat2`), `C9` (file watch backing device / inode / handle), `B6` (`setpriority(-20)` + voluntary context-switch lockstep + anchor UIDs), `D2S` (SELinux enforcing state) | `A4`, `B11`, `C2`, `C4`, `C9`, `B6`, `D2S` |
 | **Phase 4** | Segmented | High side-effect isolation: key checks run strictly serially `A6 → A5 → A9 → A10` (`finally` drains all operation handles and deletes temporary aliases); `D4` (core-pinned `MIDR_EL1`), `D1A` (`PROT_NONE` guard page + `SIGSYS`), `D5` (zero-`malloc` 32MB cold pages + negative-length truncate), and `B14` (CPU-0-pinned 4-pair ABBA with 64-call calibration and a 1.5s hard cap) each run in an independent disposable `fork()` child | `A6`, `A5`, `A9`, `A10`, `D4`, `D1A`, `D5`, `B14` |
-| **Phase 5** | Segmented | Cross-process isolation (background-thread Binder IPC, never blocking the main thread): `A11` from both main and isolated perspectives; `B2` in the short-lived UI-less `:probe_b2`; `B15` in equal-name-length (46-byte) earliest-start processes; `B9` / `B13` / `D1` / `D2` in the sanctioned isolated zygote (`u:r:app_zygote:s0`) and isolated process (`u:r:isolated_app:s0`) | `A11`, `B2`, `B9`, `B13`, `B15`, `D1`, `D2` |
+| **Phase 5** | Segmented | Cross-process isolation & async channels (background-thread IPC, never blocking the main thread): `A11` from both main and isolated perspectives; `B2` in the short-lived UI-less `:probe_b2`; `B15` in equal-name-length (46-byte) earliest-start processes; `B16` async install-session & sideload ledger audit; `B9` / `B13` / `D1` / `D2` in the sanctioned isolated zygote (`u:r:app_zygote:s0`) and isolated process (`u:r:isolated_app:s0`) | `A11`, `B2`, `B9`, `B13`, `B15`, `B16`, `D1`, `D2` |
 
 ---
 
@@ -81,9 +81,9 @@ Accordingly, `v2.4.10` enforces the following order across [hb_engine.c](../nati
   - **`S5` / `S6` / `S7`**: caller UID echo, AuthKey←ASK signature chain, and the "service bound and alive ↔ visible to package manager ↔ path exists via `Os.lstat`" visibility closure.
   - **`S8`**: trusted app liveness — failed `ASK` export, failed `initSigh`, or an explicit negative `getDeviceId()` error when `initSigh` did not succeed → `KEY_OR_TA_DAMAGED`; empty responses from the legacy interface (e.g. Xiaomi `ISoterService v2`) are ignored.
   - **`S9` / `S10a` / `S10b` / `S11a–S11d`**: official SDK vs raw Binder cross-check; Bionic `prop_area` audit of vendor HAL service state and restart storms (silently skipped when unreadable on Android 14+); when the service cannot be bound, audits user freeze (`DISABLED_USER`), disabled/uninstalled state, and direct parsing of the read-only APK on disk.
-  - **Joint anti-hiding**: if this check alone sees "unsupported" but `C3` (hidden holes in read-only system `app` dirs), `C5` (masking mounts on system `app` / SOTER paths) or `D2` (tri-process view split on `/system_ext/app`, `/product/app` or `SoterService.apk`) fires, it is upgraded to Tier 1 `DETECTED (+70)` (`FROZEN_OR_HIDDEN`), with a hardware-attestation vs SOTER trust split flag.
+  - **Joint anti-hiding**: if this check alone sees "unsupported" but `C3` (hidden holes in read-only system `app` dirs), `C5` (masking mounts on system `app` / SOTER paths), `D2` (tri-process view split on `/system_ext/app`, `/product/app` or `SoterService.apk`), or `B16` (install session proves `SoterService` is installed) fires, it is upgraded to Tier 1 `DETECTED (+70)` (`FROZEN_OR_HIDDEN`), with a hardware-attestation vs SOTER trust split flag.
 
-### Domain B: Runtime, Process Memory & System Services (21 checks)
+### Domain B: Runtime, Process Memory & System Services (22 checks)
 
 - **`B1` Core ELF Dirty Pages, PT_GNU_RELRO & BTI Integrity (`elf_smaps_relro_bti`)**
   - Audits only the 6 Zygote-preloaded core libraries (`app_process64`, `libc.so`, `libandroid_runtime.so`, `libart.so`, `libbinder.so`, `linker64`): `r-xp` with `Private_Dirty == 0 && Shared_Dirty == 0 && Anonymous == 0`, zero private dirty pages in exact `PT_GNU_RELRO` ranges, and ARMv9 BTI `PT_NOTE` ↔ `VmFlags: bt` alignment.
@@ -123,6 +123,10 @@ Accordingly, `v2.4.10` enforces the following order across [hb_engine.c](../nati
 - **`B15` Early Process I/O Accounting & Channel Audit (`early_io_accounting`, Tier 2)**
   - Built on Linux `task_io_accounting` (zeroed by `copy_process()`, monotonic, unerasable from userspace), sampled in `HbAppComponentFactory.instantiateClassLoader()` (before any `ContentProvider` or `Application.onCreate`); Release builds briefly toggle `prctl(PR_SET_DUMPABLE, 1)` and restore it immediately to read `/proc/self/task/<pid>/io`.
   - Three criteria: ① zero-delta self-calibration with pure-`ioctl` Binder calls; ② kernel `signal->ioac` dead-thread conservation; ③ bidirectional binary short-write density between equal-name-length (46/46 bytes) normal and isolated main threads (`dSyscr >= 5 && dSyscw >= 4 && dWriteBytes == 0`, average `<= 28` bytes per write to separate it from 40–150+ byte vendor `logd` text), confirmed across 2/2 fresh-PID cold starts.
+- **`B16` Package Installer Session & Sideload Ledger Audit (`pkg_installer_oracle`)**
+  - **Channel 1 (Incremental install-session short-circuit)**: stages 10 bytes (`"not an apk"`) into `"base.apk"` under `PackageInstaller.SessionParams(MODE_INHERIT_EXISTING)` and commits (zero permissions, zero `<queries>`, zero install dialogs). Inside `system_server`'s async validation handler (running as `SYSTEM_UID`), absent packages short-circuit with `INSTALL_FAILED_INVALID_APK (-2, Missing existing base package)`, while installed packages proceed to APK parsing and fail with `INSTALL_PARSE_FAILED_NOT_APK (-100)`.
+  - **Production self-calibration & 0% FP guards**: cleans stale own-UID sessions first; runs 3-point calibration (self positive vs 2 absent controls), cleanly degrading to `UNAVAILABLE` if patched or restricted; multiplexes one `RECEIVER_NOT_EXPORTED` receiver by `sessionId` with 3-way bounded concurrency and a 4.0s cap; confirms every hit against a near-miss absent neighbor; and calibrates `"com.android.settings"` before checking `"com.tencent.soter.soterserver"` to feed `A11` joint anti-hiding.
+  - **Channel 2 (Vendor read-only sideload ledger, community Issue `#2`)**: zero-permission read of Oplus/ColorOS `Settings.Secure.debug_package`, matched strictly against curated tiered risk lists (0% FP on normal sideloaded apps; silently ignored on other vendors).
 
 ### Domain C: Mount Topology & File System (9 checks)
 

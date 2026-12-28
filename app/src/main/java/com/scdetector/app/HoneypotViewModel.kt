@@ -98,7 +98,7 @@ class HoneypotViewModel(application: Application) : AndroidViewModel(application
         val soterCodes = setOf("A11")
         val hmaCodes = setOf("B6A", "B7", "B8")
         val artCodes = setOf("B8A")
-        val batch2Codes = setOf("B2", "B9", "B13", "B15", "D1", "D2")
+        val batch2Codes = setOf("B2", "B9", "B13", "B15", "B16", "D1", "D2")
 
         val isBatch2Single = probeTokens.isNotEmpty() && probeTokens.all { it in batch2Codes }
         val isAttSingle = probeTokens.isNotEmpty() && probeTokens.all { it in attCodes }
@@ -213,11 +213,22 @@ class HoneypotViewModel(application: Application) : AndroidViewModel(application
             if (runB15) listOf(EarlyIoProbeRunner.run(appCtx)) else emptyList()
         }
 
+        val b16Deferred = async(Dispatchers.IO) {
+            val runB16 = when {
+                isBatch2Single -> "B16" in probeTokens
+                isSingleNative || isAttSingle || isSoterSingle || isHmaSingle || isArtSingle -> false
+                else -> true
+            }
+            if (runB16) PackageInstallerSideChannelProbe.run(appCtx) else null
+        }
+
         val (attTel, attFindings) = attDeferred.await()
         val rawSoterFindings = soterDeferred.await()
         val artFindings = artDeferred.await()
         val hmaFindings = hmaDeferred.await()
-        val batch2Findings = b2Deferred.await() + d1d2Deferred.await() + b15Deferred.await()
+        val b16Res = b16Deferred.await()
+        val batch2Findings = b2Deferred.await() + d1d2Deferred.await() + b15Deferred.await() +
+            listOfNotNull(b16Res?.finding)
 
         var c3SoterDirAnom = false
         var c5SoterMountAnom = false
@@ -244,10 +255,11 @@ class HoneypotViewModel(application: Application) : AndroidViewModel(application
                     f.evidence.contains("SoterService", ignoreCase = true)
             }
         }
+        val piSoterInstalled = b16Res?.piSoterInstalled == true
         val soterFindings = rawSoterFindings.map { f ->
             if (f.code == "A11") {
                 SoterProtocolProbes.applyJointCorroboration(
-                    f, attTel, c3SoterDirAnom, c5SoterMountAnom, d2SoterScopeSplit,
+                    f, attTel, c3SoterDirAnom, c5SoterMountAnom, d2SoterScopeSplit, piSoterInstalled,
                 )
             } else {
                 f

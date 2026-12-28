@@ -12,8 +12,8 @@
    - 出典：`android/keyattestation`（`roots.json`・`ConstraintConfig.kt`・`Extension.kt`・公開テストベクタ）
    - 参照内容：2016–2026 Google 公式ハードウェアルート DER SHA-256（2025 `Key Attestation CA1`・2026 `PQC Key Attestation CA1` 含む）、ASN.1 DER 拡張（`OID 1.3.6.1.4.1.11129.2.1.17`）、`Tag 724 MODULE_HASH` 配置規則、Android ≤ 15 `Tag 709` 例外、TEE / StrongBox 世代差（KeyMint 400 vs 300）の正当性根拠。
 2. **AOSP フレームワーク・Bionic・Keystore2 / KeyMint・SEPolicy ソース**
-   - 出典：`platform/bionic`、`platform/system/security/keystore2`、`platform/system/keymint`、`platform/system/sepolicy`、`platform/system/core/init`
-   - 参照内容：`atexit.cpp` 24B エントリと `g_pg / 24` 再圧縮閾値、`LinkerBlockAllocator`、`/dev/__properties__/property_info` バイナリ構造と `prop_info::serial` ビット配置、`SECCOMP_ALLOWLIST` 境界、`private/app_zygote.te`、Stable AIDL メタコード（`0x00ffffff` / `0x00fffffe`）。
+   - 出典：`platform/frameworks/base`、`platform/bionic`、`platform/system/security/keystore2`、`platform/system/keymint`、`platform/system/sepolicy`、`platform/system/core/init`
+   - 参照内容：`PackageInstallerSession.java`（`MODE_INHERIT_EXISTING` コミット前検証境界）、`atexit.cpp` 24B エントリと `g_pg / 24` 再圧縮閾値、`LinkerBlockAllocator`、`/dev/__properties__/property_info` バイナリ構造と `prop_info::serial` ビット配置、`SECCOMP_ALLOWLIST` 境界、`private/app_zygote.te`、Stable AIDL メタコード（`0x00ffffff` / `0x00fffffe`）。
 3. **Linux Kernel 5.10–6.18+（Android GKI 含む）サブシステムソース**
    - 参照内容：`fs/erofs/{inode,dir}.c`（`sizeof(struct erofs_dirent) == 12` バイト閉合含む）、`kernel/seccomp.c`（`SECCOMP_RET_USER_NOTIF` `wait_for_completion_interruptible` による `nvcsw++`）、`fs/stat.c`（`STATX_ATTR_MOUNT_ROOT = 0x2000`・Linux 6.8+ `STATX_MNT_ID_UNIQUE = 0x4000`）、`fs/f2fs/file.c`、`fs/namei.c`（`do_renameat2` `-EXDEV` 優先序）、`fs/exec.c`、`fs/proc/task_mmu.c`、`fs/notify/{fdinfo,inotify/inotify_user}.c`（`sdev = (major << 20) | minor`・`fhandle-bytes`）、`kernel/cgroup/cgroup.c`、`security/selinux/{selinuxfs,status}.c`、`mm/shmem.c`。
 
@@ -25,6 +25,7 @@
 - **`reveny/Android-Native-Root-Detector` 公開 Issue**：OPLUS ColorOS `/system_ext/*/oplusex/*`・`/product/*` `overlay-overlay`・`/mnt/opex` の正規マウント誤検知事例から 4 条件 RO `overlay` ホワイトリストを抽出。
 - **`vvb2060/KeyAttestation`・`eltavine/Duck-Detector-Refactoring` 公開リポジトリ／Issue**：Xiaomi `-74`、中国版 MediaTek 未プロビジョニング RKP StrongBox、MediaTek KeyMint 3.0 `K_attest` テンプレート特性、Samsung Knox / 非 GMS Huawei ルート差、RKP `OID .30`、Google 旧ルート `f92009e853b6b045` 期限切れ免除。
 - **Google 公式 Key Attestation 失効リスト（`https://android.googleapis.com/attestation/status`）および API 36 `KeyStoreManager` 仕様**：`assets/attestation_status_snapshot.json`（1,822 件）内蔵および `getSupplementaryAttestationInfo(MODULE_HASH)` 照合。
+- **コミュニティ貢献・Issue 提案への謝辞**：[Issue #2](https://github.com/mingzun09/Honeypot-Detector/issues/2) にて Oplus/ColorOS `Settings.Secure.debug_package` の無権限サイドロード記録チャネルを提案・詳細解析してくださった **[@QiuVQ67](https://github.com/QiuVQ67)** 氏に感謝いたします（`v2.5.0` の `[B16]` プローブ第 2 チャネルとして統合）。
 
 ---
 

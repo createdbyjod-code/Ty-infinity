@@ -396,13 +396,14 @@ object SoterProtocolProbes {
         c3SoterDirAnom: Boolean,
         c5SoterMountAnom: Boolean,
         d2SoterScopeSplit: Boolean,
+        piSoterInstalled: Boolean = false,
     ): HoneyBadgerFinding {
         val raw = runCatching { JSONObject(soterFinding.rawEvidence ?: "{}") }.getOrNull() ?: return soterFinding
         val origStatus = raw.optString("soterStatus", "UNKNOWN")
         val kmClaimsLockedGreen = attTel.deviceLocked == true &&
             attTel.verifiedBootState.equals("VERIFIED", ignoreCase = true)
         val jointSusPathBypass = origStatus == "UNSUPPORTED" &&
-            (c3SoterDirAnom || c5SoterMountAnom || d2SoterScopeSplit)
+            (c3SoterDirAnom || c5SoterMountAnom || d2SoterScopeSplit || piSoterInstalled)
         val effectiveStatus = if (jointSusPathBypass) "FROZEN_OR_HIDDEN" else origStatus
         val jointSplit = kmClaimsLockedGreen && (effectiveStatus == "KEY_OR_TA_DAMAGED" || effectiveStatus == "FROZEN_OR_HIDDEN")
 
@@ -413,6 +414,7 @@ object SoterProtocolProbes {
         raw.put("jointC3SoterDirAnom", c3SoterDirAnom)
         raw.put("jointC5SoterMountAnom", c5SoterMountAnom)
         raw.put("jointD2SoterScopeSplit", d2SoterScopeSplit)
+        raw.put("jointPiSoterInstalled", piSoterInstalled)
         raw.put("jointSusPathSoterBypass", jointSusPathBypass)
 
         if (jointSusPathBypass) {
@@ -420,15 +422,16 @@ object SoterProtocolProbes {
                 if (c3SoterDirAnom) add("C3 只读系统 app 目录存在物理隐藏空洞")
                 if (c5SoterMountAnom) add("C5 系统 app 或 SOTER 路径存在异常遮蔽挂载")
                 if (d2SoterScopeSplit) add("D2 三进程对系统 app 目录或 SoterService 视野分裂")
+                if (piSoterInstalled) add("B16 安装会话证实 SoterService 已安装但常规包查询不可见")
             }.joinToString(" + ")
-            val msg = "生物认证硬件密钥服务被隐藏伪装为未集成 [联合校验 C3/C5/D2↔A11]: $reasons" +
+            val msg = "生物认证硬件密钥服务被隐藏伪装为未集成 [联合校验 C3/C5/D2/B16↔A11]: $reasons" +
                 if (jointSplit) " | KeyMint 声明已锁 (${attTel.bootStateClass}) 与 SOTER 隐藏矛盾" else ""
             return soterFinding.copy(
                 tier = 1,
                 score = 70,
                 verdict = "DETECTED",
                 summary = msg,
-                evidence = soterFinding.evidence + " | JOINT_BYPASS(c3=$c3SoterDirAnom,c5=$c5SoterMountAnom,d2=$d2SoterScopeSplit)",
+                evidence = soterFinding.evidence + " | JOINT_BYPASS(c3=$c3SoterDirAnom,c5=$c5SoterMountAnom,d2=$d2SoterScopeSplit,pi=$piSoterInstalled)",
                 rawEvidence = raw.toString(),
             )
         }

@@ -55,6 +55,7 @@ object ProbeLocalizer {
         "tosya_kernel_hiding" to "Isolated Profile Mirror & Live Cgroup Consistency",
         "tosya_find_user_step" to "User Priority Threshold Boundary Step Anomaly",
         "early_io_accounting" to "Early Process I/O Accounting & Channel Audit",
+        "pkg_installer_oracle" to "Package Installer Session & Sideload Ledger Audit",
 
         // Domain C: Mount Topology & VFS Integrity
         "ksu_erofs_statx" to "Read-Only Partition Metadata & Synthetic Inode Audit",
@@ -107,6 +108,7 @@ object ProbeLocalizer {
         "tosya_kernel_hiding" to "Isolated Profile↔Data mirror and AppZygote cgroup.events(populated=1)↔getpriority checks are consistent.",
         "tosya_find_user_step" to "No selective positive threshold step anomaly detected at UID 10000 across absent UIDs.",
         "early_io_accounting" to "Early main-thread I/O accounting, dead-thread conservation, and pure-ioctl Binder channel baseline collected.",
+        "pkg_installer_oracle" to "PackageInstaller 3-point calibration and sideload ledger audit passed with zero high-risk packages found.",
         "kasumi_dir_lseek" to "All RO parent directories preserve POSIX SEEK_END idempotency, lseek(12), and native d_off.",
         "kasumi_inotify_fdinfo" to "All RO inotify fdinfo watches match statx sdev/ino and preserve exportfs fhandle-bytes.",
         "ksu_appzygote_selinux" to "AppZygote 5D SELinux cross-check, avd.seqno, and status deep ABI show no anomalies.",
@@ -128,6 +130,7 @@ object ProbeLocalizer {
         "tosya_kernel_hiding" to "隔离视角配置目录镜像与活体 cgroup↔getpriority 选择性校验均一致。",
         "tosya_find_user_step" to "不存在 UID 在 10000 边界处的优先级查询响应无选择性正向阶跃异常。",
         "early_io_accounting" to "已完成早期主线程读写记账、幽灵线程守恒差与纯 ioctl 通道基线采样。",
+        "pkg_installer_oracle" to "安装会话三点自校准与侧载记录校验通过，未发现高风险特权或注入管理包。",
         "ksu_erofs_statx" to "全部只读分区文件均保持原生驱动元数据属性、不可变位与合法节点上界。",
         "ksu_erofs_dirent" to "只读目录物理布局（偏移、字典序、链接数、节点号）与真实路径一致。",
         "ksu_vfs_mmap_w_ok" to "隔离子进程只读映射四维互证与写权限拒绝 (-EROFS) 校验通过。",

@@ -42,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -59,7 +60,6 @@ import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -120,10 +120,10 @@ import java.util.Locale
 
 enum class TyDomainFilter(val key: String, val label: String) {
     ALL("all", "All"),
-    HARDWARE("hardware", "Hardware"),
-    RUNTIME("runtime", "Runtime"),
-    SYSTEM("system", "System"),
-    TY_EXTRA("ty_extra", "Ty Extra"),
+    HARDWARE("hardware", "Trust"),
+    RUNTIME("runtime", "Memory"),
+    SYSTEM("system", "Kernel"),
+    TY_EXTRA("ty_extra", "Deep"),
 }
 
 private fun verdictAccent(verdict: String, isDark: Boolean): Color = when (verdict) {
@@ -354,9 +354,9 @@ fun TyScanScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Image(
-                                painter = painterResource(R.drawable.ic_launcher_foreground),
+                                painter = painterResource(R.drawable.ty_logo),
                                 contentDescription = TyBrandConfig.APP_NAME,
-                                modifier = Modifier.size(66.dp),
+                                modifier = Modifier.size(68.dp).clip(RoundedCornerShape(16.dp)),
                             )
                         }
                     }
@@ -423,7 +423,7 @@ fun TyScanScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (report == null) "Start Full Scan" else "Run Scan Again",
+                                text = if (report == null) "Run Diagnostic Scan" else "Re-Run Diagnostic",
                                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
                             )
                         }
@@ -566,12 +566,12 @@ fun TyScanScreen(
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Root-Assisted Scan (Optional su)",
+                            text = "Root Deep-Scan (Optional su)",
                             style = MaterialTheme.typography.titleSmall,
                             color = cs.onSurface,
                         )
                         Text(
-                            text = "Enable to list all files in /data/local/tmp, /data/adb/modules, /data/and/modules, usage stats, and Zygote restart scripts.",
+                            text = "Unlock full inspection of /data/local/tmp, /data/adb & /data/and/modules, CE/DE usage stats, purge/LKM/watchdog scripts, and local WebUI servers.",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 15.5.sp),
                             color = cs.onSurfaceVariant,
                         )
@@ -603,14 +603,14 @@ fun TyScanScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "What Ty infinity Checks",
+                        text = "Diagnostic Modules (4 Layers)",
                         style = MaterialTheme.typography.titleSmall,
                         color = accent,
                     )
-                    CoverageLine(Icons.Rounded.VerifiedUser, "Hardware Security & Keys", "Certificate chain, boot lock, StrongBox, patch match")
-                    CoverageLine(Icons.Rounded.Memory, "Runtime & Memory", "Modified system libraries, hooks, hidden code, proxies")
-                    CoverageLine(Icons.Rounded.Security, "Mounts, Kernel & SELinux", "Hidden mounts, read-only bypass, SELinux, system calls")
-                    CoverageLine(Icons.Rounded.Radar, "Ty Extra Detections", "Soft reboot, /data/local/tmp execs, /data/adb & /data/and/modules, KernelSU, usage stats cleaner, exposed files, Zygote restart")
+                    CoverageLine(Icons.Rounded.VerifiedUser, "Trust & Attestation", "Hardware key chains, boot state, patch alignment, root anchor")
+                    CoverageLine(Icons.Rounded.Memory, "Memory & Runtime", "Library integrity, hidden code regions, hook proxies, signal handlers")
+                    CoverageLine(Icons.Rounded.Security, "Kernel & Storage", "Overlay mounts, read-only tampering, SELinux rules, syscall boundaries")
+                    CoverageLine(Icons.Rounded.Radar, "Deep Mechanism Scan (T1–T11)", "Soft reboot, /tmp execs, /data/adb & /data/and modules, KernelSU, usage/battery/appops wipes, Zygote restarts, purge scripts, .ko/.kpm loaders, watchdogs, FIFO IPC, local WebUI servers")
                 }
             }
         }
@@ -654,7 +654,7 @@ fun TyScanScreen(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(TyBrandConfig.DEV_TELEGRAM_HANDLE, maxLines = 1)
                         }
@@ -890,10 +890,10 @@ private fun TyFindingCard(
     val displayTitle = remember(finding.id, finding.title) { ProbeLocalizer.title(finding, false) }
     val displaySummary = remember(finding.id, finding.summary, finding.verdict) { ProbeLocalizer.summary(finding, false) }
     val domainLabel = when {
-        finding.domain == "attestation" -> "Hardware"
-        finding.domain.startsWith("zygisk_") -> "Runtime"
-        finding.domain.startsWith("ksu_") -> "System"
-        finding.domain == TyExtraProbes.DOMAIN_TY_EXTRA -> "Ty Extra"
+        finding.domain == "attestation" -> "Trust"
+        finding.domain.startsWith("zygisk_") -> "Memory"
+        finding.domain.startsWith("ksu_") -> "Kernel"
+        finding.domain == TyExtraProbes.DOMAIN_TY_EXTRA -> "Deep"
         else -> finding.domain
     }
     val rawRows = remember(finding.rawEvidence) { parseRawRows(finding.rawEvidence) }
@@ -1248,10 +1248,10 @@ fun TySummaryScreen(
             // 2. Category Breakdown
             item(key = "summary_categories") {
                 val cats = listOf(
-                    Triple(TyDomainFilter.HARDWARE, "Hardware & Keys", report.findings.filter { it.domain == "attestation" }),
-                    Triple(TyDomainFilter.RUNTIME, "Runtime & Memory", report.findings.filter { it.domain.startsWith("zygisk_") }),
-                    Triple(TyDomainFilter.SYSTEM, "Mounts & Kernel", report.findings.filter { it.domain.startsWith("ksu_") }),
-                    Triple(TyDomainFilter.TY_EXTRA, "Ty Extra Checks", report.findings.filter { it.domain == TyExtraProbes.DOMAIN_TY_EXTRA }),
+                    Triple(TyDomainFilter.HARDWARE, "Trust & Attestation", report.findings.filter { it.domain == "attestation" }),
+                    Triple(TyDomainFilter.RUNTIME, "Memory & Runtime", report.findings.filter { it.domain.startsWith("zygisk_") }),
+                    Triple(TyDomainFilter.SYSTEM, "Kernel & Storage", report.findings.filter { it.domain.startsWith("ksu_") }),
+                    Triple(TyDomainFilter.TY_EXTRA, "Deep Mechanisms (T1–T11)", report.findings.filter { it.domain == TyExtraProbes.DOMAIN_TY_EXTRA }),
                 )
                 TyCard {
                     Column(
@@ -1323,7 +1323,7 @@ fun TySummaryScreen(
                         SummaryKv("/data/adb/modules", "$adbCnt item(s) listed")
                         SummaryKv("/data/and/modules", "$andCnt item(s) listed")
                         Text(
-                            text = "Tap to open Ty Extra checks and view every listed file.",
+                            text = "Tap to open Deep checks and view every listed file & script.",
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurfaceVariant,
                         )
@@ -1467,7 +1467,7 @@ fun TySummaryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(Icons.Rounded.Send, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Telegram Contact", style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
                             Text(TyBrandConfig.DEV_TELEGRAM_HANDLE, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp), color = cs.onSurfaceVariant)

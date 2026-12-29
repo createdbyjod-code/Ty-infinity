@@ -78,14 +78,18 @@ object ProbeLocalizer {
         "ksu_jailbreak_chronometer" to "Policy Timestamp & Soft-Reboot Check",
         "native_engine_error" to "Native Scan Engine Status",
 
-        // Domain Ty Extra Checks
-        "ty_soft_reboot" to "Soft Reboot Check",
-        "ty_tmp_exec_files" to "Executable Files in /data/local/tmp",
-        "ty_modules_dir" to "Root Modules (/data/adb & /data/and/modules)",
-        "ty_kernelsu_framework" to "KernelSU Framework Detection",
-        "ty_usage_stats_cleaner" to "Usage Stats Cleaner Check",
-        "ty_exposed_files" to "Exposed Files (/data/local/tmp & Modules)",
-        "ty_zygote_restart" to "Zygote Restart (Script / Root)",
+        // Domain Ty Deep Checks (T1–T11)
+        "ty_soft_reboot" to "Soft Reboot & Userspace Restart",
+        "ty_tmp_exec_files" to "Dropped Executables in /data/local/tmp",
+        "ty_modules_dir" to "Module Folders (/data/adb & /data/and)",
+        "ty_kernelsu_framework" to "KernelSU & Root Framework Check",
+        "ty_usage_stats_cleaner" to "Usage, Battery & AppOps Wipe Check",
+        "ty_exposed_files" to "Directory Dump (/tmp & Modules)",
+        "ty_zygote_restart" to "Zygote Restart Triggers",
+        "ty_purge_scripts" to "Anti-Forensics & Purge Scripts",
+        "ty_lkm_driver_loader" to "Kernel Driver & Module Loaders",
+        "ty_watchdog_ipc" to "Detached Watchdog, OOM & FIFO IPC",
+        "ty_local_control_server" to "Localhost WebUI Control Server",
     )
 
     private val englishCleanSummaries: Map<String, String> = mapOf(
@@ -142,13 +146,17 @@ object ProbeLocalizer {
         "ksu_selinux" to "SELinux enforcing protection is active and blocking restricted access.",
         "ksu_apatch_truncate" to "Kernel handled boundary truncate calls normally with no supercall signs.",
         "ksu_jailbreak_chronometer" to "Security policy timestamps and boot counters match a normal cold boot.",
-        "ty_soft_reboot" to "No soft reboot signs found. Boot properties and system service states look normal.",
-        "ty_tmp_exec_files" to "No executable binaries or shell scripts were found in /data/local/tmp.",
-        "ty_modules_dir" to "No module folders were found in /data/adb/modules or /data/and/modules.",
-        "ty_kernelsu_framework" to "No KernelSU, SukiSU, APatch, or matching root framework indicators were found.",
-        "ty_usage_stats_cleaner" to "Usage stats directory and module scripts look normal with no cleaner signatures.",
+        "ty_soft_reboot" to "Boot timing and system services match a clean hardware startup.",
+        "ty_tmp_exec_files" to "No scripts, drivers, or executable binaries were found in /data/local/tmp.",
+        "ty_modules_dir" to "No modules were found in /data/adb/modules or /data/and/modules.",
+        "ty_kernelsu_framework" to "No KernelSU, APatch, SukiSU, or resetprop framework signs were found.",
+        "ty_usage_stats_cleaner" to "Usage stats (system/CE/DE), batterystats, and appops records look intact.",
         "ty_exposed_files" to "No suspicious files were exposed in the scanned directories.",
-        "ty_zygote_restart" to "No Zygote restart scripts were found and service start timing looks normal.",
+        "ty_zygote_restart" to "No Zygote restart commands were found and Zygote timing matches cold boot.",
+        "ty_purge_scripts" to "No self-elevation, device-ID reset, or bulk storage-wipe script patterns were found.",
+        "ty_lkm_driver_loader" to "No external kernel module loaders, parameter hooks, or unusual /dev nodes were found.",
+        "ty_watchdog_ipc" to "No detached watchdog loops, OOM pinning, cgroup escapes, or FIFO pipes were found.",
+        "ty_local_control_server" to "No local HTTP control servers or module token artifacts were detected.",
     )
 
     private val neutralDisplayIds: Map<String, String> = mapOf(

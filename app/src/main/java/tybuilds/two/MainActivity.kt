@@ -28,10 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -299,9 +299,11 @@ private fun TyInfinityApp(
                             contentAlignment = Alignment.Center,
                         ) {
                             Image(
-                                painter = painterResource(R.drawable.ic_launcher_foreground),
-                                contentDescription = null,
-                                modifier = Modifier.size(32.dp),
+                                painter = painterResource(R.drawable.ty_logo),
+                                contentDescription = TyBrandConfig.APP_NAME,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp)),
                             )
                         }
                     },
@@ -368,7 +370,7 @@ private fun TyInfinityApp(
                     NavigationBarItem(
                         selected = currentTab == TyTab.FINDINGS,
                         onClick = { currentTab = TyTab.FINDINGS },
-                        icon = { Icon(Icons.Rounded.ListAlt, contentDescription = TyTab.FINDINGS.label) },
+                        icon = { Icon(Icons.AutoMirrored.Rounded.ListAlt, contentDescription = TyTab.FINDINGS.label) },
                         label = { Text(TyTab.FINDINGS.label, style = MaterialTheme.typography.labelMedium) },
                         colors = itemColors,
                     )

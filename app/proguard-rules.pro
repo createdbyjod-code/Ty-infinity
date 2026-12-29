@@ -9,6 +9,11 @@
     public native <methods>;
     <init>();
 }
+-keep class tybuilds.two.TyGuard {
+    public static native <methods>;
+    public native <methods>;
+    *;
+}
 
 # Keep AppZygote preload, AppComponentFactory & isolated probe services under R8
 -keep class tybuilds.two.HbAppComponentFactory { *; }

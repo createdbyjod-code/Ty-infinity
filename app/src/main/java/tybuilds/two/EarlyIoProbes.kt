@@ -60,6 +60,8 @@ class HbAppComponentFactory : AppComponentFactory() {
         }
         if (procName.contains(":io_n_") || procName.contains(":io_i")) {
             EarlyIoBridge.captureEarly()
+        } else if (!procName.contains(":")) {
+            TyGuard.ensureVerified()
         }
     }
 

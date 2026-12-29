@@ -93,6 +93,13 @@ if(HB_PAGE_LINK_OPTS)
 endif()
 target_link_libraries(hb_io_early dl)
 
+# Ty infinity: Native C++ self-integrity & anti-tamper guard (zero-STL, 16KB-aligned)
+add_library(tyguard SHARED ty_guard.cpp)
+target_compile_options(tyguard PRIVATE ${HB_COMMON_COMPILE_OPTS})
+if(HB_PAGE_LINK_OPTS)
+    target_link_options(tyguard PRIVATE ${HB_PAGE_LINK_OPTS})
+endif()
+
 # Optional standalone CLI & native unit-test binaries (built when HB_BUILD_NATIVE_TOOLS=ON)
 option(HB_BUILD_NATIVE_TOOLS "Build standalone hb_cli and hb_unit_tests binaries" OFF)
 if(HB_BUILD_NATIVE_TOOLS)

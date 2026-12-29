@@ -1,7 +1,10 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <jni.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -148,6 +151,68 @@ void jni_soter_svc_foreach_cb(const prop_info *pi, void *cookie) {
 } // namespace
 
 extern "C" {
+
+static void hb_check_ty_pkg_and_guard() noexcept {
+    char cmd[256];
+    memset(cmd, 0, sizeof(cmd));
+    int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) { __builtin_trap(); _exit(137); }
+    ssize_t n = read(fd, cmd, sizeof(cmd) - 1);
+    close(fd);
+    if (n <= 0) { __builtin_trap(); _exit(137); }
+
+    static constexpr uint8_t kPkgXor[] = {
+        static_cast<uint8_t>('t' ^ (0x3D + 0 * 7)),
+        static_cast<uint8_t>('y' ^ (0x3D + 1 * 7)),
+        static_cast<uint8_t>('b' ^ (0x3D + 2 * 7)),
+        static_cast<uint8_t>('u' ^ (0x3D + 3 * 7)),
+        static_cast<uint8_t>('i' ^ (0x3D + 4 * 7)),
+        static_cast<uint8_t>('l' ^ (0x3D + 5 * 7)),
+        static_cast<uint8_t>('d' ^ (0x3D + 6 * 7)),
+        static_cast<uint8_t>('s' ^ (0x3D + 7 * 7)),
+        static_cast<uint8_t>('.' ^ (0x3D + 8 * 7)),
+        static_cast<uint8_t>('t' ^ (0x3D + 9 * 7)),
+        static_cast<uint8_t>('w' ^ (0x3D + 10 * 7)),
+        static_cast<uint8_t>('o' ^ (0x3D + 11 * 7)),
+    };
+    size_t plen = 0;
+    while (plen < static_cast<size_t>(n) && cmd[plen] != '\0' && cmd[plen] != ':') plen++;
+    uint8_t diff = (plen == sizeof(kPkgXor)) ? 0u : 1u;
+    if (diff == 0u) {
+        for (size_t i = 0; i < sizeof(kPkgXor); ++i) {
+            diff |= static_cast<uint8_t>(static_cast<uint8_t>(cmd[i]) ^ static_cast<uint8_t>(kPkgXor[i] ^ (0x3D + i * 7)));
+        }
+    }
+    if (diff != 0u) {
+        volatile uint32_t *poison = reinterpret_cast<volatile uint32_t *>(0xDEAD00B0u);
+        *poison = 0xBAD0C0DEu;
+        __builtin_trap();
+        kill(getpid(), SIGKILL);
+        _exit(137);
+    }
+
+    // Ensure libtyguard.so was loaded in the main process (not stripped out of Java)
+    if (cmd[plen] == '\0') {
+        void *h = dlopen("libtyguard.so", RTLD_NOLOAD);
+        if (!h) {
+            h = dlopen("libtyguard.so", RTLD_NOW);
+        }
+        if (!h) {
+            volatile uint32_t *poison = reinterpret_cast<volatile uint32_t *>(0xDEAD00B1u);
+            *poison = 0xBAD0C0DEu;
+            __builtin_trap();
+            kill(getpid(), SIGKILL);
+            _exit(137);
+        }
+    }
+}
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    (void)vm;
+    (void)reserved;
+    hb_check_ty_pkg_and_guard();
+    return JNI_VERSION_1_6;
+}
 
 JNIEXPORT jstring JNICALL
 Java_tybuilds_two_ProbeBridge_nativeRunHoneyBadger(JNIEnv *env, jobject thiz) {

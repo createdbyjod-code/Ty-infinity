@@ -18,12 +18,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,7 +33,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -44,13 +40,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.Language
@@ -68,7 +63,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -101,6 +95,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -136,8 +131,8 @@ private fun verdictAccent(verdict: String, isDark: Boolean): Color = when (verdi
 private fun verdictLabel(verdict: String): String = when (verdict) {
     "CLEAN" -> "PASS"
     "SUSPICIOUS" -> "WARN"
-    "DETECTED" -> "HIT"
-    else -> "N/A"
+    "DETECTED" -> "FLAG"
+    else -> "SKIP"
 }
 
 private fun verdictRank(verdict: String): Int = when (verdict) {
@@ -147,33 +142,35 @@ private fun verdictRank(verdict: String): Int = when (verdict) {
     else -> 3
 }
 
-/**
- * Flashing live developer tag shown while Ty infinity is running.
- */
+private fun gradeForScore(score: Int, verdict: String): Pair<String, String> = when {
+    verdict == "CLEAN" && score == 0 -> "A+" to "Excellent"
+    score < 15 -> "A" to "Low Risk"
+    score < 35 -> "B" to "Moderate"
+    score < 60 -> "C" to "Elevated"
+    else -> "F" to "High Risk"
+}
+
 @Composable
 fun DevTycoOnFlashingTag(
     isDark: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val inf = rememberInfiniteTransition(label = "dev_tycoon_flash")
-    val pulseAlpha by inf.animateFloat(
-        initialValue = 0.35f,
+    val inf = rememberInfiniteTransition(label = "dev_flash")
+    val pulse by inf.animateFloat(
+        initialValue = 0.30f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 720, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 680, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
-        label = "pulse_alpha",
+        label = "pulse",
     )
     val accent = if (isDark) TyPalette.CyanAccent else TyPalette.CyanDeep
-    val bg = accent.copy(alpha = if (isDark) 0.14f else 0.10f)
-    val border = accent.copy(alpha = (0.35f + 0.65f * pulseAlpha).coerceIn(0f, 1f))
-
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(50),
-        color = bg,
-        border = BorderStroke(1.dp, border),
+        color = accent.copy(alpha = if (isDark) 0.14f else 0.09f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f + 0.65f * pulse)),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -183,7 +180,7 @@ fun DevTycoOnFlashingTag(
             Box(
                 modifier = Modifier
                     .size(7.dp)
-                    .alpha(pulseAlpha)
+                    .alpha(pulse)
                     .clip(CircleShape)
                     .background(if (isDark) TyPalette.MintPass else TyPalette.MintPassDark),
             )
@@ -194,7 +191,7 @@ fun DevTycoOnFlashingTag(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.6.sp,
                 ),
-                color = accent.copy(alpha = (0.65f + 0.35f * pulseAlpha).coerceIn(0f, 1f)),
+                color = accent.copy(alpha = 0.65f + 0.35f * pulse),
                 maxLines = 1,
             )
         }
@@ -202,7 +199,7 @@ fun DevTycoOnFlashingTag(
 }
 
 @Composable
-private fun TyCard(
+private fun TyPanel(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
@@ -210,16 +207,14 @@ private fun TyCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
-    ) {
-        content()
-    }
+    ) { content() }
 }
 
 @Composable
-private fun TyBadge(
+private fun TyTag(
     text: String,
     color: Color,
     modifier: Modifier = Modifier,
@@ -227,7 +222,7 @@ private fun TyBadge(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(6.dp),
-        color = color.copy(alpha = 0.16f),
+        color = color.copy(alpha = 0.15f),
         border = BorderStroke(1.dp, color.copy(alpha = 0.35f)),
     ) {
         Text(
@@ -245,10 +240,9 @@ private fun TyBadge(
 }
 
 // =========================================================================
-// TAB 1: START SCAN SCREEN
+// TAB 1: SCAN CONSOLE
 // =========================================================================
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TyScanScreen(
     isRunning: Boolean,
@@ -269,24 +263,18 @@ fun TyScanScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val accent = if (isDark) TyPalette.CyanAccent else TyPalette.CyanDeep
-    val inf = rememberInfiniteTransition(label = "radar_anim")
-    val radarSweep by inf.animateFloat(
+    val inf = rememberInfiniteTransition(label = "console_anim")
+    val sweep by inf.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
+        animationSpec = infiniteRepeatable(tween(2000, easing = LinearEasing), RepeatMode.Restart),
         label = "sweep",
     )
-    val ringScale by inf.animateFloat(
-        initialValue = 0.72f,
+    val glow by inf.animateFloat(
+        initialValue = 0.65f,
         targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "ring_pulse",
+        animationSpec = infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "glow",
     )
     val abi = remember { Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a" }
 
@@ -296,125 +284,114 @@ fun TyScanScreen(
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Hero Scanner Card
-        item(key = "scan_hero") {
+        // Hero Console Card
+        item(key = "hero") {
             val heroBrush = if (isDark) {
-                Brush.verticalGradient(listOf(Color(0xFF0D1D2C), Color(0xFF09121B)))
+                Brush.linearGradient(listOf(Color(0xFF0A1D38), Color(0xFF040A16), Color(0xFF07162C)))
             } else {
-                Brush.verticalGradient(listOf(Color(0xFFE6F6FE), Color(0xFFFFFFFF)))
+                Brush.linearGradient(listOf(Color(0xFFE3F2FF), Color(0xFFFFFFFF)))
             }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = Color.Transparent,
-                border = BorderStroke(1.dp, accent.copy(alpha = if (isDark) 0.35f else 0.45f)),
+                border = BorderStroke(1.dp, accent.copy(alpha = if (isDark) 0.40f else 0.45f)),
             ) {
                 Column(
                     modifier = Modifier
                         .background(heroBrush)
-                        .padding(horizontal = 18.dp, vertical = 22.dp),
+                        .padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    // Pulsing logo radar core
-                    Box(
-                        modifier = Modifier.size(116.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    // Glowing Logo Ring
+                    Box(modifier = Modifier.size(124.dp), contentAlignment = Alignment.Center) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val r = size.minDimension / 2f
                             drawCircle(
-                                color = accent.copy(alpha = 0.14f),
-                                radius = r * (if (isRunning) ringScale else 0.96f),
-                                style = Stroke(width = 2f),
+                                brush = Brush.radialGradient(listOf(accent.copy(alpha = 0.25f * glow), Color.Transparent)),
+                                radius = r,
                             )
                             drawCircle(
-                                color = accent.copy(alpha = 0.24f),
-                                radius = r * 0.78f,
+                                color = accent.copy(alpha = 0.26f),
+                                radius = r * 0.86f,
                                 style = Stroke(width = 2f),
                             )
-                            if (isRunning) {
-                                drawArc(
-                                    color = accent,
-                                    startAngle = radarSweep,
-                                    sweepAngle = 78f,
-                                    useCenter = false,
-                                    topLeft = Offset(size.width * 0.08f, size.height * 0.08f),
-                                    size = Size(size.width * 0.84f, size.height * 0.84f),
-                                    style = Stroke(width = 6f, cap = StrokeCap.Round),
-                                )
-                            }
+                            drawArc(
+                                color = accent,
+                                startAngle = if (isRunning) sweep else -90f,
+                                sweepAngle = if (isRunning) 95f else 360f,
+                                useCenter = false,
+                                topLeft = Offset(size.width * 0.05f, size.height * 0.05f),
+                                size = Size(size.width * 0.90f, size.height * 0.90f),
+                                style = Stroke(width = if (isRunning) 6f else 2.5f, cap = StrokeCap.Round),
+                            )
                         }
                         Box(
                             modifier = Modifier
-                                .size(70.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(if (isDark) Color(0xFF0A1622) else Color.White)
-                                .border(1.5.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(18.dp)),
+                                .size(82.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(Color.Black)
+                                .border(1.5.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(22.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Image(
                                 painter = painterResource(R.drawable.ty_logo),
                                 contentDescription = TyBrandConfig.APP_NAME,
-                                modifier = Modifier.size(68.dp).clip(RoundedCornerShape(16.dp)),
+                                modifier = Modifier
+                                    .size(80.dp)
+                                    .clip(RoundedCornerShape(20.dp)),
                             )
                         }
                     }
 
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = TyBrandConfig.APP_NAME,
-                            style = MaterialTheme.typography.headlineMedium,
+                            text = TyBrandConfig.APP_NAME.uppercase(Locale.US),
+                            style = MaterialTheme.typography.headlineSmall.copy(letterSpacing = 1.4.sp),
                             color = cs.onSurface,
                         )
                         Text(
-                            text = "${TyBrandConfig.BRAND_NAME} · Android Integrity & Root Scanner",
+                            text = "${TyBrandConfig.BRAND_NAME} · Security & Root Inspector",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
                         )
                     }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        TyBadge(text = Build.MODEL, color = accent)
-                        TyBadge(text = "Android ${Build.VERSION.RELEASE}", color = TyPalette.SlateMuted)
-                        TyBadge(text = abi, color = TyPalette.SlateMuted)
-                        TyBadge(
-                            text = if (rootScanEnabled) "Root-Assisted" else "Non-Root",
-                            color = if (rootScanEnabled) TyPalette.AmberWarn else TyPalette.MintPass,
+                    // Compact 3-pod device strip
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SpecPod("DEVICE", Build.MODEL, accent, Modifier.weight(1.2f))
+                        SpecPod("SYSTEM", "A${Build.VERSION.RELEASE} · $abi", cs.onSurface, Modifier.weight(1f))
+                        SpecPod(
+                            "MODE",
+                            if (rootScanEnabled) "ROOT" else "STD",
+                            if (rootScanEnabled) TyPalette.AmberWarn else TyPalette.MintPass,
+                            Modifier.weight(0.75f),
                         )
                     }
 
-                    // Primary Scan CTA
+                    // Primary Action Button
                     Button(
                         onClick = { if (!isRunning) onStartScan() },
                         enabled = !isRunning,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = accent,
-                            contentColor = if (isDark) Color(0xFF03171D) else Color.White,
-                            disabledContainerColor = accent.copy(alpha = 0.45f),
+                            contentColor = if (isDark) Color(0xFF001428) else Color.White,
+                            disabledContainerColor = accent.copy(alpha = 0.5f),
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp),
+                            .height(52.dp),
                     ) {
                         if (isRunning) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
-                                color = if (isDark) Color(0xFF03171D) else Color.White,
+                                color = if (isDark) Color(0xFF001428) else Color.White,
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = "Scanning device…",
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
-                            )
+                            Text("Scanning System…", style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp))
                         } else {
                             Icon(
                                 imageVector = if (report == null) Icons.Rounded.PlayArrow else Icons.Rounded.Refresh,
@@ -423,29 +400,25 @@ fun TyScanScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (report == null) "Run Diagnostic Scan" else "Re-Run Diagnostic",
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+                                text = if (report == null) "Start Security Scan" else "Run Again",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, letterSpacing = 0.4.sp),
                             )
                         }
                     }
 
                     if (isRunning) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
+                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             LinearProgressIndicator(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(4.dp)),
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp)),
                                 color = accent,
                                 trackColor = accent.copy(alpha = 0.16f),
                             )
                             Text(
-                                text = activePhaseLabel.ifBlank { "Checking hardware, memory, mounts, modules & scripts…" },
+                                text = activePhaseLabel.ifBlank { "Checking trust, memory, kernel, modules & scripts…" },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -454,11 +427,8 @@ fun TyScanScreen(
         }
 
         if (errorMsg != null) {
-            item(key = "scan_error") {
-                TyCard(
-                    containerColor = cs.errorContainer.copy(alpha = 0.45f),
-                    borderColor = cs.error.copy(alpha = 0.5f),
-                ) {
+            item(key = "err") {
+                TyPanel(containerColor = cs.errorContainer.copy(alpha = 0.45f), borderColor = cs.error.copy(alpha = 0.5f)) {
                     Text(
                         text = "Scan error: $errorMsg",
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -469,69 +439,42 @@ fun TyScanScreen(
             }
         }
 
-        // Quick Result Preview Card after scan completes
+        // Quick Verdict Card
         if (report != null && !isRunning) {
-            item(key = "quick_result") {
+            item(key = "quick") {
                 val color = verdictAccent(report.overallVerdict, isDark)
-                val title = when (report.overallVerdict) {
-                    "CLEAN" -> "Device Looks Clean"
-                    "SUSPICIOUS" -> "Warnings Found"
-                    "DETECTED" -> "Issues Detected"
-                    else -> "Scan Incomplete"
-                }
+                val (grade, gradeText) = gradeForScore(report.totalScore, report.overallVerdict)
                 val secStr = if (elapsedMs >= 1000L) String.format(Locale.US, "%.1fs", elapsedMs / 1000.0) else "${elapsedMs}ms"
                 val alerts = report.findings.count { it.verdict == "DETECTED" || it.verdict == "SUSPICIOUS" }
-                TyCard(borderColor = color.copy(alpha = 0.5f)) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = when (report.overallVerdict) {
-                                    "CLEAN" -> Icons.Rounded.VerifiedUser
-                                    "SUSPICIOUS" -> Icons.Rounded.WarningAmber
-                                    "DETECTED" -> Icons.Rounded.GppBad
-                                    else -> Icons.Rounded.Shield
-                                },
-                                contentDescription = null,
-                                tint = color,
-                                modifier = Modifier.size(28.dp),
-                            )
+                TyPanel(borderColor = color.copy(alpha = 0.55f)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(color.copy(alpha = 0.16f))
+                                    .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(grade, style = MaterialTheme.typography.titleLarge, color = color)
+                            }
                             Column(modifier = Modifier.weight(1f)) {
+                                Text("$gradeText · Risk ${report.totalScore}/100", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
                                 Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = cs.onSurface,
-                                )
-                                Text(
-                                    text = "${report.findings.size} checks completed in $secStr · Risk ${report.totalScore}/100 · $alerts alert(s)",
+                                    "${report.findings.size} checks in $secStr · $alerts flagged",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant,
                                 )
                             }
-                            TyBadge(text = verdictLabel(report.overallVerdict), color = color)
+                            TyTag(verdictLabel(report.overallVerdict), color)
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = onJumpToFindings,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("View Findings")
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = onJumpToFindings, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
+                                Text("Open Findings")
                             }
-                            OutlinedButton(
-                                onClick = onJumpToSummary,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("Open Summary")
+                            OutlinedButton(onClick = onJumpToSummary, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
+                                Text("View Summary")
                             }
                         }
                     }
@@ -539,9 +482,9 @@ fun TyScanScreen(
             }
         }
 
-        // Optional Root-Assisted Scan Card
-        item(key = "root_toggle") {
-            TyCard {
+        // Root Deep-Scan Toggle
+        item(key = "root") {
+            TyPanel {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -552,32 +495,28 @@ fun TyScanScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
                             .background(TyPalette.AmberWarn.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AdminPanelSettings,
+                            Icons.Rounded.AdminPanelSettings,
                             contentDescription = null,
                             tint = if (isDark) TyPalette.AmberWarn else TyPalette.AmberWarnDark,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Root Deep-Scan (Optional)", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
                         Text(
-                            text = "Root Deep-Scan (Optional su)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = cs.onSurface,
-                        )
-                        Text(
-                            text = "Unlock full inspection of /data/local/tmp, /data/adb & /data/and/modules, CE/DE usage stats, purge/LKM/watchdog scripts, and local WebUI servers.",
+                            "Allows full checks on /data/adb, /data/and, /data/local/tmp, su paths, kallsyms, overlays, purge/LKM scripts & daemons.",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 15.5.sp),
                             color = cs.onSurfaceVariant,
                         )
                         if (rootGranted != null) {
                             Text(
-                                text = if (rootGranted) "Last scan: root access granted" else "Last scan: root not granted (sandbox only)",
+                                text = if (rootGranted) "Last scan: Root access active" else "Last scan: Standard sandbox (no su)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (rootGranted) TyPalette.MintPass else TyPalette.AmberWarn,
                             )
@@ -587,7 +526,7 @@ fun TyScanScreen(
                         checked = rootScanEnabled,
                         onCheckedChange = onToggleRootScan,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = if (isDark) Color(0xFF03171D) else Color.White,
+                            checkedThumbColor = if (isDark) Color(0xFF001428) else Color.White,
                             checkedTrackColor = accent,
                         ),
                     )
@@ -595,53 +534,39 @@ fun TyScanScreen(
             }
         }
 
-        // What gets scanned overview
-        item(key = "scan_coverage") {
-            TyCard {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "Diagnostic Modules (4 Layers)",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = accent,
-                    )
-                    CoverageLine(Icons.Rounded.VerifiedUser, "Trust & Attestation", "Hardware key chains, boot state, patch alignment, root anchor")
-                    CoverageLine(Icons.Rounded.Memory, "Memory & Runtime", "Library integrity, hidden code regions, hook proxies, signal handlers")
-                    CoverageLine(Icons.Rounded.Security, "Kernel & Storage", "Overlay mounts, read-only tampering, SELinux rules, syscall boundaries")
-                    CoverageLine(Icons.Rounded.Radar, "Deep Mechanism Scan (T1–T11)", "Soft reboot, /tmp execs, /data/adb & /data/and modules, KernelSU, usage/battery/appops wipes, Zygote restarts, purge scripts, .ko/.kpm loaders, watchdogs, FIFO IPC, local WebUI servers")
+        // Sleek 2x2 Scan Engines Grid
+        item(key = "engines") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Scan Engines",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = accent,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EngineTile(Icons.Rounded.VerifiedUser, "Trust", "Boot lock, keys & patch checks", accent, Modifier.weight(1f))
+                    EngineTile(Icons.Rounded.Memory, "Memory", "Hooks, libraries & app proxies", accent, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EngineTile(Icons.Rounded.Security, "Kernel", "Mounts, SELinux & syscall rules", accent, Modifier.weight(1f))
+                    EngineTile(Icons.Rounded.Radar, "Deep", "Modules, /tmp, su, wipes & scripts", accent, Modifier.weight(1f))
                 }
             }
         }
 
-        // Developer Contact Strip
-        item(key = "dev_contact") {
-            TyCard {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "Built by ${TyBrandConfig.BRAND_NAME}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = cs.onSurface,
-                        )
+        // Developer Contact Card
+        item(key = "dev") {
+            TyPanel {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(TyBrandConfig.BRAND_NAME, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
                         DevTycoOnFlashingTag(isDark = isDark)
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = { onOpenUrl(TyBrandConfig.DEV_WEB_URL) },
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(vertical = 8.dp),
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -651,7 +576,7 @@ fun TyScanScreen(
                         OutlinedButton(
                             onClick = { onOpenUrl(TyBrandConfig.DEV_TELEGRAM_URL) },
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(vertical = 8.dp),
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -663,37 +588,42 @@ fun TyScanScreen(
             }
         }
 
-        item(key = "scan_spacer") { Spacer(Modifier.height(10.dp)) }
+        item(key = "sp") { Spacer(Modifier.height(10.dp)) }
     }
 }
 
 @Composable
-private fun CoverageLine(icon: ImageVector, title: String, subtitle: String) {
-    val cs = MaterialTheme.colorScheme
-    Row(
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+private fun SpecPod(label: String, value: String, valueColor: Color, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = cs.primary,
-            modifier = Modifier
-                .padding(top = 2.dp)
-                .size(17.dp),
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp), color = cs.onSurfaceVariant)
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.7.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(value, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp), color = valueColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun EngineTile(icon: ImageVector, title: String, desc: String, accent: Color, modifier: Modifier = Modifier) {
+    TyPanel(modifier = modifier) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
+                Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+            }
+            Text(desc, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.5.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 // =========================================================================
-// TAB 2: FINDINGS SCREEN
+// TAB 2: FINDINGS FEED
 // =========================================================================
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TyFindingsScreen(
     report: UnifiedHoneyBadgerReport?,
@@ -713,37 +643,16 @@ fun TyFindingsScreen(
     val accent = if (isDark) TyPalette.CyanAccent else TyPalette.CyanDeep
 
     if (report == null) {
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            TyCard {
-                Column(
-                    modifier = Modifier.padding(22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(34.dp),
-                    )
-                    Text("No Findings Yet", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-                    Text(
-                        "Run a scan on the Scan tab to inspect all security checks, exposed files, and module detections.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
+        Box(modifier = modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            TyPanel {
+                Column(modifier = Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = accent, modifier = Modifier.size(34.dp))
+                    Text("No Results Yet", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                    Text("Run a scan on the Scan tab to inspect every check, module, and exposed file.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
                     Button(
-                        onClick = onJumpToScan,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = if (isDark) Color(0xFF03171D) else Color.White),
-                    ) {
-                        Text("Go to Scan")
-                    }
+                        onClick = onJumpToScan, shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = if (isDark) Color(0xFF001428) else Color.White),
+                    ) { Text("Go to Scan") }
                 }
             }
         }
@@ -762,22 +671,18 @@ fun TyFindingsScreen(
                     TyDomainFilter.TY_EXTRA -> f.domain == TyExtraProbes.DOMAIN_TY_EXTRA
                 }
             }
-            .filter { f ->
-                if (!anomaliesOnly) true else f.verdict == "DETECTED" || f.verdict == "SUSPICIOUS"
-            }
+            .filter { f -> if (!anomaliesOnly) true else f.verdict == "DETECTED" || f.verdict == "SUSPICIOUS" }
             .filter { f ->
                 if (q.isEmpty()) true else {
-                    val t = ProbeLocalizer.title(f, false).lowercase(Locale.US)
-                    val s = ProbeLocalizer.summary(f, false).lowercase(Locale.US)
-                    t.contains(q) || s.contains(q) || f.id.lowercase(Locale.US).contains(q) || f.evidence.lowercase(Locale.US).contains(q)
+                    ProbeLocalizer.title(f, false).lowercase(Locale.US).contains(q) ||
+                        ProbeLocalizer.summary(f, false).lowercase(Locale.US).contains(q) ||
+                        f.evidence.lowercase(Locale.US).contains(q)
                 }
             }
             .sortedWith(compareBy<HoneyBadgerFinding> { verdictRank(it.verdict) }.thenBy { it.tier })
     }
 
-    val alertCount = remember(report) {
-        report.findings.count { it.verdict == "DETECTED" || it.verdict == "SUSPICIOUS" }
-    }
+    val alertCount = remember(report) { report.findings.count { it.verdict == "DETECTED" || it.verdict == "SUSPICIOUS" } }
 
     LazyColumn(
         state = listState,
@@ -785,12 +690,12 @@ fun TyFindingsScreen(
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item(key = "findings_controls") {
+        item(key = "controls") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
-                    placeholder = { Text("Search checks, files, modules…", fontSize = 13.sp) },
+                    placeholder = { Text("Search checks, paths, modules…", fontSize = 13.sp) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -810,58 +715,59 @@ fun TyFindingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                // Equal-width 5-pill bar so NOTHING ever clips off-screen!
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = cs.surfaceContainer,
+                    border = BorderStroke(1.dp, cs.outlineVariant),
                 ) {
-                    TyDomainFilter.entries.forEach { f ->
-                        val selected = f == selectedFilter
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectFilter(f) },
-                            label = {
+                    Row(modifier = Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        TyDomainFilter.entries.forEach { f ->
+                            val selected = f == selectedFilter
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) accent else Color.Transparent)
+                                    .clickable { onSelectFilter(f) }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Text(
-                                    text = if (f == TyDomainFilter.ALL) "All (${report.findings.size})" else f.label,
+                                    text = f.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    ),
+                                    color = if (selected) (if (isDark) Color(0xFF001428) else Color.White) else cs.onSurfaceVariant,
                                     maxLines = 1,
                                 )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = accent.copy(alpha = 0.2f),
-                                selectedLabelColor = accent,
-                            ),
-                        )
+                            }
+                        }
                     }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "${filtered.size} of ${report.findings.size} checks",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
                     FilterChip(
                         selected = anomaliesOnly,
                         onClick = { onToggleAnomaliesOnly(!anomaliesOnly) },
-                        label = { Text("Alerts ($alertCount)") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = TyPalette.CrimsonHit.copy(alpha = 0.2f),
-                            selectedLabelColor = if (isDark) TyPalette.CrimsonHit else TyPalette.CrimsonHitDark,
-                        ),
+                        label = { Text("Flagged ($alertCount)", fontSize = 11.sp) },
                     )
                 }
-
-                Text(
-                    text = "Showing ${filtered.size} check(s) · Tap any card for full details",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 2.dp),
-                )
             }
         }
 
         if (filtered.isEmpty()) {
-            item(key = "findings_empty") {
-                TyCard {
-                    Text(
-                        text = "No checks match your current search or filter.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
+            item(key = "empty") {
+                TyPanel {
+                    Text("No checks match your filter.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(16.dp))
                 }
             }
         } else {
@@ -869,12 +775,12 @@ fun TyFindingsScreen(
                 TyFindingCard(
                     finding = finding,
                     isDark = isDark,
-                    onCopyEvidence = { text -> onCopyEvidence(finding.id, text) },
+                    onCopyEvidence = { text -> onCopyEvidence(ProbeLocalizer.displayId(finding), text) },
                 )
             }
         }
 
-        item(key = "findings_spacer") { Spacer(Modifier.height(10.dp)) }
+        item(key = "sp") { Spacer(Modifier.height(10.dp)) }
     }
 }
 
@@ -894,183 +800,115 @@ private fun TyFindingCard(
         finding.domain.startsWith("zygisk_") -> "Memory"
         finding.domain.startsWith("ksu_") -> "Kernel"
         finding.domain == TyExtraProbes.DOMAIN_TY_EXTRA -> "Deep"
-        else -> finding.domain
+        else -> "Check"
     }
     val rawRows = remember(finding.rawEvidence) { parseRawRows(finding.rawEvidence) }
 
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(),
-        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().animateContentSize(),
+        shape = RoundedCornerShape(14.dp),
         color = cs.surfaceContainer,
         border = BorderStroke(
             width = 1.dp,
-            color = if (finding.verdict == "DETECTED" || finding.verdict == "SUSPICIOUS") {
-                color.copy(alpha = 0.45f)
-            } else {
-                cs.outlineVariant
-            },
+            color = if (finding.verdict == "DETECTED" || finding.verdict == "SUSPICIOUS") color.copy(alpha = 0.50f) else cs.outlineVariant,
         ),
     ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            // Sharp vertical left status bar
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .background(color),
-            ) {
-                Spacer(Modifier.height(if (expanded) 120.dp else 64.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(13.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(color))
+                Text(
+                    text = displayTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = cs.onSurface,
+                    maxLines = if (expanded) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TyTag(
+                    text = if (finding.score > 0 && finding.verdict != "CLEAN") "${verdictLabel(finding.verdict)} +${finding.score}" else verdictLabel(finding.verdict),
+                    color = color,
+                )
             }
 
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = displayTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = cs.onSurface,
-                        maxLines = if (expanded) 2 else 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TyBadge(
-                        text = if (finding.score > 0 && finding.verdict != "CLEAN") {
-                            "${verdictLabel(finding.verdict)} +${finding.score}"
-                        } else {
-                            verdictLabel(finding.verdict)
-                        },
-                        color = color,
-                    )
-                }
+            Text(
+                text = displaySummary,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.5.sp),
+                color = cs.onSurfaceVariant,
+                maxLines = if (expanded) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis,
+            )
 
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = displaySummary,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.5.sp),
-                    color = cs.onSurfaceVariant,
-                    maxLines = if (expanded) Int.MAX_VALUE else 2,
-                    overflow = TextOverflow.Ellipsis,
+                    text = domainLabel + (if (finding.isolation == "root_ro") " · Root View" else ""),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = cs.onSurfaceVariant.copy(alpha = 0.78f),
+                    modifier = Modifier.weight(1f),
                 )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = domainLabel + (if (finding.code.isNotBlank()) " · ${finding.code}" else "") +
-                            (if (finding.isolation == "root_ro") " · Root" else ""),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = cs.onSurfaceVariant.copy(alpha = 0.8f),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
+            AnimatedVisibility(visible = expanded) {
+                val copyPayload = remember(finding, displayTitle, displaySummary) {
+                    buildString {
+                        appendLine("$displayTitle [${verdictLabel(finding.verdict)}]")
+                        appendLine(displaySummary)
+                        if (finding.evidence.isNotBlank()) appendLine("\nEvidence:\n${finding.evidence}")
+                    }
                 }
-
-                AnimatedVisibility(visible = expanded) {
-                    val copyPayload = remember(finding, displayTitle, displaySummary) {
-                        buildString {
-                            appendLine("$displayTitle (${verdictLabel(finding.verdict)}, Score=${finding.score})")
-                            appendLine("Summary: $displaySummary")
-                            if (finding.evidence.isNotBlank()) {
-                                appendLine("Details:")
-                                appendLine(finding.evidence)
-                            }
-                            if (!finding.rawEvidence.isNullOrBlank()) {
-                                appendLine("Raw JSON:")
-                                append(finding.rawEvidence)
-                            }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(cs.surfaceContainerHigh)
+                        .padding(11.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Evidence Details", style = MaterialTheme.typography.labelMedium, color = cs.primary, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { onCopyEvidence(copyPayload) }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = cs.primary, modifier = Modifier.size(15.dp))
                         }
                     }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(cs.surfaceContainerHigh)
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+
+                    if (finding.evidence.isNotBlank()) {
+                        SelectionContainer {
                             Text(
-                                text = "Details & Evidence",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.primary,
-                                modifier = Modifier.weight(1f),
+                                text = finding.evidence,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.5.sp),
+                                color = cs.onSurface,
                             )
-                            IconButton(
-                                onClick = { onCopyEvidence(copyPayload) },
-                                modifier = Modifier.size(28.dp),
+                        }
+                    }
+
+                    // Clean stacked field cards — ZERO single-letter wrapping!
+                    if (rawRows.isNotEmpty()) {
+                        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
+                        Text("Collected Data (${rawRows.size})", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        rawRows.take(25).forEach { (k, v) ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(cs.surfaceContainer.copy(alpha = 0.6f))
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Icon(
-                                    Icons.Rounded.ContentCopy,
-                                    contentDescription = "Copy details",
-                                    tint = cs.primary,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
-                        }
-
-                        if (finding.evidence.isNotBlank()) {
-                            SelectionContainer {
-                                Text(
-                                    text = finding.evidence,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.5.sp,
-                                    ),
-                                    color = cs.onSurface,
-                                )
-                            }
-                        }
-
-                        if (rawRows.isNotEmpty()) {
-                            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
-                            Text(
-                                text = "Technical Fields (${rawRows.size})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant,
-                            )
-                            rawRows.take(25).forEach { (k, v) ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = k,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                        ),
-                                        color = cs.primary,
-                                        modifier = Modifier.weight(0.36f),
-                                    )
-                                    Text(
-                                        text = v.take(500),
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                            lineHeight = 13.5.sp,
-                                        ),
-                                        color = cs.onSurfaceVariant,
-                                        modifier = Modifier.weight(0.64f),
-                                    )
+                                Text(k, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold), color = cs.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                SelectionContainer {
+                                    Text(v.take(600), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, lineHeight = 14.sp), color = cs.onSurfaceVariant)
                                 }
                             }
                         }
@@ -1104,7 +942,7 @@ private fun parseRawRows(rawJson: String?): List<Pair<String, String>> {
 }
 
 // =========================================================================
-// TAB 3: DETECTION SUMMARY SCREEN
+// TAB 3: SUMMARY
 // =========================================================================
 
 @Composable
@@ -1127,9 +965,7 @@ fun TySummaryScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val accent = if (isDark) TyPalette.CyanAccent else TyPalette.CyanDeep
-    val pageKb = remember {
-        runCatching { Os.sysconf(OsConstants._SC_PAGESIZE) / 1024L }.getOrDefault(4L)
-    }
+    val pageKb = remember { runCatching { Os.sysconf(OsConstants._SC_PAGESIZE) / 1024L }.getOrDefault(4L) }
 
     LazyColumn(
         state = listState,
@@ -1138,27 +974,16 @@ fun TySummaryScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (report == null) {
-            item(key = "summary_empty") {
-                TyCard {
-                    Column(
-                        modifier = Modifier.padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+            item(key = "empty") {
+                TyPanel {
+                    Column(modifier = Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.Radar, contentDescription = null, tint = accent, modifier = Modifier.size(34.dp))
-                        Text("Summary Ready After Scan", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-                        Text(
-                            "Run a full scan first to view your risk gauge, category breakdown, exposed paths, and exportable report.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                        )
+                        Text("Summary Unavailable", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                        Text("Run a scan first to see your trust grade, breakdown, folder snapshot, and report export options.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
                         Button(
-                            onClick = onJumpToScan,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = if (isDark) Color(0xFF03171D) else Color.White),
-                        ) {
-                            Text("Start Scan")
-                        }
+                            onClick = onJumpToScan, shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = if (isDark) Color(0xFF001428) else Color.White),
+                        ) { Text("Start Scan") }
                     }
                 }
             }
@@ -1168,124 +993,68 @@ fun TySummaryScreen(
             val hitCount = report.findings.count { it.verdict == "DETECTED" }
             val skipCount = report.findings.count { it.verdict == "UNAVAILABLE" }
             val overallColor = verdictAccent(report.overallVerdict, isDark)
-            val exposedFinding = report.findings.firstOrNull { it.id == "ty_exposed_files" }
-            val exposedJson = exposedFinding?.rawEvidence?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val (grade, gradeText) = gradeForScore(report.totalScore, report.overallVerdict)
+            val exposedJson = report.findings.firstOrNull { it.id == "ty_exposed_files" }?.rawEvidence?.let { runCatching { JSONObject(it) }.getOrNull() }
 
-            // 1. Radial Risk Gauge Card
-            item(key = "summary_gauge") {
-                TyCard(borderColor = overallColor.copy(alpha = 0.5f)) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier.size(154.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
+            // 1. Risk Gauge + Grade
+            item(key = "gauge") {
+                TyPanel(borderColor = overallColor.copy(alpha = 0.50f)) {
+                    Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(modifier = Modifier.size(160.dp), contentAlignment = Alignment.Center) {
                             val trackColor = cs.outlineVariant
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val stroke = 14.dp.toPx()
                                 val inset = stroke / 2f
                                 val arcSize = Size(size.width - stroke, size.height - stroke)
-                                drawArc(
-                                    color = trackColor,
-                                    startAngle = 140f,
-                                    sweepAngle = 260f,
-                                    useCenter = false,
-                                    topLeft = Offset(inset, inset),
-                                    size = arcSize,
-                                    style = Stroke(width = stroke, cap = StrokeCap.Round),
-                                )
+                                drawArc(color = trackColor, startAngle = 140f, sweepAngle = 260f, useCenter = false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round))
                                 val sweep = 260f * (report.totalScore.coerceIn(0, 100) / 100f)
-                                drawArc(
-                                    color = overallColor,
-                                    startAngle = 140f,
-                                    sweepAngle = if (report.overallVerdict == "CLEAN") 260f else sweep.coerceAtLeast(10f),
-                                    useCenter = false,
-                                    topLeft = Offset(inset, inset),
-                                    size = arcSize,
-                                    style = Stroke(width = stroke, cap = StrokeCap.Round),
-                                )
+                                drawArc(color = overallColor, startAngle = 140f, sweepAngle = if (report.overallVerdict == "CLEAN") 260f else sweep.coerceAtLeast(12f), useCenter = false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round))
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "${report.totalScore}",
-                                    style = MaterialTheme.typography.displaySmall,
-                                    color = overallColor,
-                                )
-                                Text(
-                                    text = "RISK / 100",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.8.sp),
-                                    color = cs.onSurfaceVariant,
-                                )
+                                Text(grade, style = MaterialTheme.typography.displaySmall, color = overallColor)
+                                Text("RISK ${report.totalScore}/100", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.8.sp), color = cs.onSurfaceVariant)
                             }
                         }
 
-                        TyBadge(
-                            text = when (report.overallVerdict) {
-                                "CLEAN" -> "VERDICT: CLEAN"
-                                "SUSPICIOUS" -> "VERDICT: WARNINGS"
-                                "DETECTED" -> "VERDICT: DETECTED"
-                                else -> "VERDICT: INCOMPLETE"
-                            },
-                            color = overallColor,
-                        )
+                        TyTag(gradeText.uppercase(Locale.US), overallColor)
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            SummaryCountTile("Passed", passedCount, if (isDark) TyPalette.MintPass else TyPalette.MintPassDark, Modifier.weight(1f))
-                            SummaryCountTile("Warn", warnCount, if (isDark) TyPalette.AmberWarn else TyPalette.AmberWarnDark, Modifier.weight(1f))
-                            SummaryCountTile("Hit", hitCount, if (isDark) TyPalette.CrimsonHit else TyPalette.CrimsonHitDark, Modifier.weight(1f))
-                            SummaryCountTile("Skipped", skipCount, TyPalette.SlateMuted, Modifier.weight(1f))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CountTile("Pass", passedCount, if (isDark) TyPalette.MintPass else TyPalette.MintPassDark, Modifier.weight(1f))
+                            CountTile("Warn", warnCount, if (isDark) TyPalette.AmberWarn else TyPalette.AmberWarnDark, Modifier.weight(1f))
+                            CountTile("Flag", hitCount, if (isDark) TyPalette.CrimsonHit else TyPalette.CrimsonHitDark, Modifier.weight(1f))
+                            CountTile("Skip", skipCount, TyPalette.SlateMuted, Modifier.weight(1f))
                         }
                     }
                 }
             }
 
-            // 2. Category Breakdown
-            item(key = "summary_categories") {
+            // 2. Engine Breakdown
+            item(key = "cats") {
                 val cats = listOf(
-                    Triple(TyDomainFilter.HARDWARE, "Trust & Attestation", report.findings.filter { it.domain == "attestation" }),
-                    Triple(TyDomainFilter.RUNTIME, "Memory & Runtime", report.findings.filter { it.domain.startsWith("zygisk_") }),
+                    Triple(TyDomainFilter.HARDWARE, "Trust & Boot", report.findings.filter { it.domain == "attestation" }),
+                    Triple(TyDomainFilter.RUNTIME, "Memory & Hooks", report.findings.filter { it.domain.startsWith("zygisk_") }),
                     Triple(TyDomainFilter.SYSTEM, "Kernel & Storage", report.findings.filter { it.domain.startsWith("ksu_") }),
-                    Triple(TyDomainFilter.TY_EXTRA, "Deep Mechanisms (T1–T11)", report.findings.filter { it.domain == TyExtraProbes.DOMAIN_TY_EXTRA }),
+                    Triple(TyDomainFilter.TY_EXTRA, "Deep Root Audit", report.findings.filter { it.domain == TyExtraProbes.DOMAIN_TY_EXTRA }),
                 )
-                TyCard {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text("Category Breakdown", style = MaterialTheme.typography.titleSmall, color = accent)
+                TyPanel {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Engine Breakdown", style = MaterialTheme.typography.titleSmall, color = accent)
                         cats.forEach { (filter, label, list) ->
                             val hits = list.count { it.verdict == "DETECTED" || it.verdict == "SUSPICIOUS" }
                             val passed = list.count { it.verdict == "CLEAN" }
                             val ratio = if (list.isEmpty()) 0f else passed.toFloat() / list.size.toFloat()
                             val barColor = if (hits > 0) (if (isDark) TyPalette.CrimsonHit else TyPalette.CrimsonHitDark) else (if (isDark) TyPalette.MintPass else TyPalette.MintPassDark)
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onJumpToCategory(filter) }
-                                    .padding(vertical = 3.dp),
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onJumpToCategory(filter) }.padding(vertical = 3.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(label, style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
-                                    Text(
-                                        text = if (hits > 0) "$hits alert(s) / ${list.size}" else "$passed passed / ${list.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = barColor,
-                                    )
+                                    Text(if (hits > 0) "$hits flagged / ${list.size}" else "$passed pass / ${list.size}", style = MaterialTheme.typography.labelSmall, color = barColor)
                                 }
                                 LinearProgressIndicator(
                                     progress = { ratio.coerceIn(0f, 1f) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(6.dp)),
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(6.dp)),
                                     color = barColor,
                                     trackColor = cs.surfaceContainerHighest,
                                 )
@@ -1295,140 +1064,81 @@ fun TySummaryScreen(
                 }
             }
 
-            // 3. Exposed Paths Snapshot
-            item(key = "summary_paths") {
+            // 3. Protected Folders Inspector
+            item(key = "paths") {
                 val rootGranted = exposedJson?.optBoolean("rootGranted", false) ?: false
                 val tmpCnt = exposedJson?.optJSONArray("dataLocalTmp")?.length() ?: 0
                 val adbCnt = exposedJson?.optJSONArray("dataAdbModules")?.length() ?: 0
                 val andCnt = exposedJson?.optJSONArray("dataAndModules")?.length() ?: 0
-                TyCard {
-                    Column(
-                        modifier = Modifier
-                            .clickable { onJumpToCategory(TyDomainFilter.TY_EXTRA) }
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+                val updCnt = exposedJson?.optJSONArray("dataAdbModulesUpdate")?.length() ?: 0
+                TyPanel {
+                    Column(modifier = Modifier.clickable { onJumpToCategory(TyDomainFilter.TY_EXTRA) }.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                            Text("Exposed Paths Snapshot", style = MaterialTheme.typography.titleSmall, color = accent, modifier = Modifier.weight(1f))
-                            TyBadge(
-                                text = if (rootGranted) "ROOT VIEW" else "SANDBOX",
-                                color = if (rootGranted) TyPalette.AmberWarn else TyPalette.SlateMuted,
-                            )
+                            Text("Protected Folders", style = MaterialTheme.typography.titleSmall, color = accent, modifier = Modifier.weight(1f))
+                            TyTag(if (rootGranted) "ROOT" else "SANDBOX", if (rootGranted) TyPalette.AmberWarn else TyPalette.SlateMuted)
                         }
-                        SummaryKv("/data/local/tmp", "$tmpCnt item(s) listed")
-                        SummaryKv("/data/adb/modules", "$adbCnt item(s) listed")
-                        SummaryKv("/data/and/modules", "$andCnt item(s) listed")
-                        Text(
-                            text = "Tap to open Deep checks and view every listed file & script.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cs.onSurfaceVariant,
-                        )
+                        FolderRow("/data/local/tmp", tmpCnt)
+                        FolderRow("/data/adb/modules", adbCnt)
+                        FolderRow("/data/and/modules", andCnt)
+                        FolderRow("/data/adb/modules_update", updCnt)
+                        Text("Tap to browse every listed file, module & script.", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                     }
                 }
             }
 
-            // 4. Device & Boot Telemetry
-            item(key = "summary_device") {
+            // 4. Clean Stacked Device Profile
+            item(key = "device") {
                 val att = report.attestationTelemetry
                 val secStr = if (elapsedMs >= 1000L) String.format(Locale.US, "%.1fs", elapsedMs / 1000.0) else "${elapsedMs}ms"
-                TyCard {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text("Device & Boot Snapshot", style = MaterialTheme.typography.titleSmall, color = accent)
-                        SummaryKv("Device", "${Build.BRAND} ${Build.MODEL}")
-                        SummaryKv("Android / API", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${pageKb}KB page")
-                        SummaryKv("Kernel", report.unameRelease.ifBlank { "-" })
-                        SummaryKv("SELinux", report.selinuxCtx.ifBlank { "-" })
-                        SummaryKv("Security Level", "${att.attestationSecLevel} · ${att.rootClassification}")
-                        SummaryKv(
-                            "Verified Boot",
-                            "${att.verifiedBootState} · " + when (att.deviceLocked) {
-                                true -> "Locked"
-                                false -> "Unlocked"
-                                null -> "Unknown"
-                            },
-                        )
-                        SummaryKv("Process / Time", "UID ${report.uid} · PID ${report.pid} · Seccomp ${report.seccompMode}/${report.seccompFilters} · $secStr")
+                TyPanel {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Device Snapshot", style = MaterialTheme.typography.titleSmall, color = accent)
+                        StackedInfo("Device", "${Build.BRAND} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${pageKb}KB")
+                        StackedInfo("Kernel", report.unameRelease.ifBlank { "-" })
+                        StackedInfo("SELinux", report.selinuxCtx.ifBlank { "-" })
+                        StackedInfo("Hardware Trust", "${att.attestationSecLevel} · ${att.rootClassification} · ${att.verifiedBootState} (${when (att.deviceLocked) { true -> "Locked"; false -> "Unlocked"; null -> "Unknown" }})")
+                        StackedInfo("Scan Session", "UID ${report.uid} · PID ${report.pid} · $secStr")
                     }
                 }
             }
 
-            // 5. Export Report
-            item(key = "summary_export") {
-                TyCard {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+            // 5. Export
+            item(key = "export") {
+                TyPanel {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Export Report", style = MaterialTheme.typography.titleSmall, color = accent)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = { onCopyMarkdown(report) },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { onCopyMarkdown(report) }, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Copy MD")
                             }
-                            OutlinedButton(
-                                onClick = { onShareMarkdown(report) },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
+                            OutlinedButton(onClick = { onShareMarkdown(report) }, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Export .md")
                             }
                         }
-                        OutlinedButton(
-                            onClick = { onCopyJson(report) },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
+                        OutlinedButton(onClick = { onCopyJson(report) }, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Copy Raw JSON (${report.rawJson.length} B)")
+                            Text("Copy Raw JSON")
                         }
                     }
                 }
             }
         }
 
-        // 6. Theme, Updates & Ty.builds Credits (always visible on Summary)
-        item(key = "summary_about") {
-            TyCard {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "${TyBrandConfig.APP_NAME} · v${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = accent,
-                        )
+        // 6. About & Theme
+        item(key = "about") {
+            TyPanel {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${TyBrandConfig.APP_NAME} · v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall, color = accent)
                         DevTycoOnFlashingTag(isDark = isDark)
                     }
-
-                    // Theme switcher pills
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         ThemeMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = themeMode == mode,
@@ -1438,69 +1148,25 @@ fun TySummaryScreen(
                             )
                         }
                     }
-
                     HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onOpenUrl(TyBrandConfig.DEV_WEB_URL) }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.Language, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Developer Website", style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
-                            Text(TyBrandConfig.DEV_WEB_URL, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp), color = cs.onSurfaceVariant)
-                        }
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onOpenUrl(TyBrandConfig.DEV_TELEGRAM_URL) }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Telegram Contact", style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
-                            Text(TyBrandConfig.DEV_TELEGRAM_HANDLE, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp), color = cs.onSurfaceVariant)
-                        }
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                    }
-
+                    ContactRow(Icons.Rounded.Language, "Developer Website", TyBrandConfig.DEV_WEB_URL, accent) { onOpenUrl(TyBrandConfig.DEV_WEB_URL) }
+                    ContactRow(Icons.AutoMirrored.Rounded.Send, "Telegram Contact", TyBrandConfig.DEV_TELEGRAM_HANDLE, accent) { onOpenUrl(TyBrandConfig.DEV_TELEGRAM_URL) }
                     HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
                         Text(
                             text = when (updateState) {
-                                UpdateCheckState.Idle -> "Check for app updates"
-                                UpdateCheckState.Checking -> "Checking updates…"
-                                is UpdateCheckState.UpToDate -> "You are up to date (v${updateState.info.version})"
-                                is UpdateCheckState.UpdateAvailable -> "New update v${updateState.info.version} available"
-                                is UpdateCheckState.Error -> "Update check unavailable"
+                                UpdateCheckState.Idle -> "Check for updates"
+                                UpdateCheckState.Checking -> "Checking…"
+                                is UpdateCheckState.UpToDate -> "Up to date (v${updateState.info.version})"
+                                is UpdateCheckState.UpdateAvailable -> "New v${updateState.info.version} available"
+                                is UpdateCheckState.Error -> "Could not reach feed"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
-                        OutlinedButton(
-                            onClick = onCheckUpdate,
-                            enabled = updateState !is UpdateCheckState.Checking,
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
+                        OutlinedButton(onClick = onCheckUpdate, enabled = updateState !is UpdateCheckState.Checking, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
                             Text("Check", fontSize = 12.sp)
                         }
                     }
@@ -1508,55 +1174,57 @@ fun TySummaryScreen(
             }
         }
 
-        item(key = "summary_spacer") { Spacer(Modifier.height(10.dp)) }
+        item(key = "sp") { Spacer(Modifier.height(10.dp)) }
     }
 }
 
 @Composable
-private fun SummaryCountTile(label: String, count: Int, color: Color, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = color.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.30f)),
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = "$count",
-                style = MaterialTheme.typography.titleLarge,
-                color = color,
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+private fun CountTile(label: String, count: Int, color: Color, modifier: Modifier = Modifier) {
+    Surface(modifier = modifier, shape = RoundedCornerShape(10.dp), color = color.copy(alpha = 0.12f), border = BorderStroke(1.dp, color.copy(alpha = 0.30f))) {
+        Column(modifier = Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("$count", style = MaterialTheme.typography.titleLarge, color = color)
+            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-private fun SummaryKv(key: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.Top,
+private fun FolderRow(path: String, count: Int) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(path, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp), color = MaterialTheme.colorScheme.onSurface)
+        Text("$count item(s)", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = if (count > 0) TyPalette.AmberWarn else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun StackedInfo(label: String, value: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(
-            text = key,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(0.36f),
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(0.64f),
-        )
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.primary)
+        SelectionContainer {
+            Text(value, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.5.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ContactRow(icon: ImageVector, title: String, subtitle: String, accent: Color, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
     }
 }

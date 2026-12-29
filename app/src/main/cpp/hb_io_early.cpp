@@ -543,14 +543,14 @@ jstring make_unavail_json(JNIEnv *env, const char *err) noexcept {
 extern "C" {
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_EarlyIoBridge_nativeGetEarlyIoJson(JNIEnv *env, jobject thiz) {
+Java_tybuilds_two_EarlyIoBridge_nativeGetEarlyIoJson(JNIEnv *env, jobject thiz) {
     (void)thiz;
     const char *json = __atomic_load_n(&g_early_json_ptr, __ATOMIC_ACQUIRE);
     return env->NewStringUTF(json ? json : "{}");
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_EarlyIoBridge_nativeRunBinderIoctlSelfCheck(JNIEnv *env, jobject thiz) {
+Java_tybuilds_two_EarlyIoBridge_nativeRunBinderIoctlSelfCheck(JNIEnv *env, jobject thiz) {
     (void)thiz;
     const int tid = static_cast<int>(syscall(SYS_gettid));
     char io_path[64];

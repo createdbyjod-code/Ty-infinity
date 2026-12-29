@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-  namespace = "com.scdetector.soterstubs"
+  namespace = "tybuilds.two.soterstubs"
   compileSdk = 37
 
   defaultConfig {

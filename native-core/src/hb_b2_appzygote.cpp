@@ -938,7 +938,7 @@ static void probe_iso_tosya_profile_split(
     uid_t app_lo = static_cast<uid_t>(user_id * 100000L + 10000L);
     uid_t app_hi = static_cast<uid_t>(user_id * 100000L + 20000L);
 
-    char self_pkg[128] = "com.scdetector.app";
+    char self_pkg[128] = "tybuilds.two";
     ScopedMallocStr cmdbuf;
     size_t cmdlen = 0;
     if (hb_raw_read_file("/proc/self/cmdline", cmdbuf.addr(), &cmdlen, nullptr) == 0 &&

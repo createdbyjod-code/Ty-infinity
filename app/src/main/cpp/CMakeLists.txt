@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22.1)
 project(hbprobe C CXX ASM)
 
 if(ANDROID AND NOT ANDROID_STL STREQUAL "none")
-    message(FATAL_ERROR "Honeypot Detector native-core requires -DANDROID_STL=none to guarantee zero libc++/__cxa_atexit self-pollution (got ANDROID_STL=${ANDROID_STL})")
+    message(FATAL_ERROR "Ty infinity native-core requires -DANDROID_STL=none to guarantee zero libc++/__cxa_atexit self-pollution (got ANDROID_STL=${ANDROID_STL})")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)

@@ -13,16 +13,16 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-  namespace = "com.scdetector.app"
+  namespace = "tybuilds.two"
   compileSdk = 37
   ndkVersion = "27.3.13750724"
 
   defaultConfig {
-    applicationId = "com.scdetector.app"
+    applicationId = "tybuilds.two"
     minSdk = 28
     targetSdk = 36
     versionCode = 261
-    versionName = "2.6.1"
+    versionName = "1.0.0"
 
     ndk {
       abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

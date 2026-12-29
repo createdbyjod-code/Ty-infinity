@@ -19,6 +19,12 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="ksu" android:host="webui" />
         </intent>
+        <package android:name="me.weishu.kernelsu" />
+        <package android:name="com.rifsxd.ksunext" />
+        <package android:name="com.sukisu.ultra" />
+        <package android:name="com.kowx712.kernelsu" />
+        <package android:name="me.bmax.apatch" />
+        <package android:name="com.topjohnwu.magisk" />
     </queries>
 
     <!-- Zero special/root permissions: runs strictly in standard untrusted_app sandbox -->
@@ -32,10 +38,10 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.SideChannelDetector"
-        android:appComponentFactory="com.scdetector.app.HbAppComponentFactory"
+        android:theme="@style/Theme.TyInfinity"
+        android:appComponentFactory="tybuilds.two.HbAppComponentFactory"
         tools:replace="android:appComponentFactory"
-        android:zygotePreloadName="com.scdetector.app.HbZygotePreload"
+        android:zygotePreloadName="tybuilds.two.HbZygotePreload"
         tools:targetApi="q">
 
         <activity

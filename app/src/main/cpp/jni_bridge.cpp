@@ -150,7 +150,7 @@ void jni_soter_svc_foreach_cb(const prop_info *pi, void *cookie) {
 extern "C" {
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeRunHoneyBadger(JNIEnv *env, jobject thiz) {
+Java_tybuilds_two_ProbeBridge_nativeRunHoneyBadger(JNIEnv *env, jobject thiz) {
     (void)thiz;
     hb_scan_options_t opts;
     memset(&opts, 0, sizeof(opts));
@@ -160,7 +160,7 @@ Java_com_scdetector_app_ProbeBridge_nativeRunHoneyBadger(JNIEnv *env, jobject th
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeRunScanEx(
+Java_tybuilds_two_ProbeBridge_nativeRunScanEx(
     JNIEnv *env, jobject thiz,
     jstring jProbeCsv, jint phaseMask, jint flags
 ) {
@@ -188,14 +188,14 @@ Java_com_scdetector_app_ProbeBridge_nativeRunScanEx(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeListProbes(JNIEnv *env, jobject thiz) {
+Java_tybuilds_two_ProbeBridge_nativeListProbes(JNIEnv *env, jobject thiz) {
     (void)thiz;
     ScopedMallocStr cat(hb_list_probes_json_alloc());
     return env->NewStringUTF(cat ? cat.get() : "[]");
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeRunProbeB2(
+Java_tybuilds_two_ProbeBridge_nativeRunProbeB2(
     JNIEnv *env, jobject thiz, jstring jLibA, jstring jLibB
 ) {
     (void)thiz;
@@ -212,42 +212,42 @@ Java_com_scdetector_app_ProbeBridge_nativeRunProbeB2(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeRunAppZygoteProbe(JNIEnv *env, jobject thiz) {
+Java_tybuilds_two_ProbeBridge_nativeRunAppZygoteProbe(JNIEnv *env, jobject thiz) {
     (void)thiz;
     ScopedMallocStr json(hb_run_appzygote_probe_json_alloc());
     return env->NewStringUTF(json ? json.get() : "{}");
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeRunIsolatedViewProbe(JNIEnv *env, jobject thiz) {
+Java_tybuilds_two_ProbeBridge_nativeRunIsolatedViewProbe(JNIEnv *env, jobject thiz) {
     (void)thiz;
     ScopedMallocStr json(hb_run_isolated_view_json_alloc());
     return env->NewStringUTF(json ? json.get() : "{}");
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeRunMainRoScopeFp(JNIEnv *env, jobject thiz) {
+Java_tybuilds_two_ProbeBridge_nativeRunMainRoScopeFp(JNIEnv *env, jobject thiz) {
     (void)thiz;
     ScopedMallocStr json(hb_run_main_ro_scope_fp_json_alloc());
     return env->NewStringUTF(json ? json.get() : "{}");
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeRunKeystoreBinderProbe(JNIEnv *env, jobject thiz) {
+Java_tybuilds_two_ProbeBridge_nativeRunKeystoreBinderProbe(JNIEnv *env, jobject thiz) {
     (void)thiz;
     ScopedMallocStr json(hb_run_keystore_binder_json_alloc());
     return env->NewStringUTF(json ? json.get() : "{}");
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeRunOmkBinderOracle(JNIEnv *env, jobject thiz, jboolean jRunQtiSlots) {
+Java_tybuilds_two_ProbeBridge_nativeRunOmkBinderOracle(JNIEnv *env, jobject thiz, jboolean jRunQtiSlots) {
     (void)thiz;
     ScopedMallocStr json(hb_run_omk_binder_oracle_json_alloc(jRunQtiSlots == JNI_TRUE ? 1 : 0));
     return env->NewStringUTF(json ? json.get() : "{}");
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeGetKeystoreKeyChars(JNIEnv *env, jobject thiz, jstring jAlias) {
+Java_tybuilds_two_ProbeBridge_nativeGetKeystoreKeyChars(JNIEnv *env, jobject thiz, jstring jAlias) {
     (void)thiz;
     if (!jAlias) return env->NewStringUTF("{\"avail\":false}");
     char *raw = nullptr;
@@ -261,7 +261,7 @@ Java_com_scdetector_app_ProbeBridge_nativeGetKeystoreKeyChars(JNIEnv *env, jobje
 }
 
 JNIEXPORT jint JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeGetPriorityUser(JNIEnv *env, jobject thiz, jint uid) {
+Java_tybuilds_two_ProbeBridge_nativeGetPriorityUser(JNIEnv *env, jobject thiz, jint uid) {
     (void)env;
     (void)thiz;
     long r = hb::sys::getpriority(PRIO_USER, static_cast<int>(uid));
@@ -269,7 +269,7 @@ Java_com_scdetector_app_ProbeBridge_nativeGetPriorityUser(JNIEnv *env, jobject t
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeGetSystemProperty(JNIEnv *env, jobject thiz, jstring jKey) {
+Java_tybuilds_two_ProbeBridge_nativeGetSystemProperty(JNIEnv *env, jobject thiz, jstring jKey) {
     (void)thiz;
     if (!jKey) return env->NewStringUTF("");
     const prop_info *pi = nullptr;
@@ -287,7 +287,7 @@ Java_com_scdetector_app_ProbeBridge_nativeGetSystemProperty(JNIEnv *env, jobject
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_scdetector_app_ProbeBridge_nativeGetSoterServiceProps(JNIEnv *env, jobject thiz) {
+Java_tybuilds_two_ProbeBridge_nativeGetSoterServiceProps(JNIEnv *env, jobject thiz) {
     (void)thiz;
     struct timespec bt = {0, 0};
     clock_gettime(CLOCK_BOOTTIME, &bt);

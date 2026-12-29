@@ -20,5 +20,5 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "SideChannelDetector"
+rootProject.name = "TyInfinity"
 include(":app", ":soter-core", ":soter-stubs")

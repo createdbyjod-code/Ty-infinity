@@ -18,7 +18,7 @@ Thumbs.db
 
 # Local SDK paths & release signing secrets (NEVER commit)
 local.properties
-keystore/
+/keystore/
 keystore.properties
 *.jks
 *.keystore

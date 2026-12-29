@@ -1,22 +1,22 @@
 # Keep JNI native bridge signatures intact under R8
--keep class com.scdetector.app.ProbeBridge {
+-keep class tybuilds.two.ProbeBridge {
     public static native <methods>;
     public native <methods>;
     <init>();
 }
--keep class com.scdetector.app.EarlyIoBridge {
+-keep class tybuilds.two.EarlyIoBridge {
     public static native <methods>;
     public native <methods>;
     <init>();
 }
 
 # Keep AppZygote preload, AppComponentFactory & isolated probe services under R8
--keep class com.scdetector.app.HbAppComponentFactory { *; }
--keep class com.scdetector.app.HbZygotePreload { *; }
--keep class com.scdetector.app.ProbeB2Service { *; }
--keep class com.scdetector.app.ProbeIsolatedService { *; }
--keep class com.scdetector.app.IoN { *; }
--keep class com.scdetector.app.IoI { *; }
+-keep class tybuilds.two.HbAppComponentFactory { *; }
+-keep class tybuilds.two.HbZygotePreload { *; }
+-keep class tybuilds.two.ProbeB2Service { *; }
+-keep class tybuilds.two.ProbeIsolatedService { *; }
+-keep class tybuilds.two.IoN { *; }
+-keep class tybuilds.two.IoI { *; }
 
 # Suppress harmless warnings on dynamic framework reflection targets
 -dontwarn android.os.SystemProperties

@@ -6,7 +6,7 @@
   "minSdk": 28,
   "abi": "arm64-v8a,armeabi-v7a,x86_64",
   "apkName": "Ty-infinity.apk",
-  "apkUrl": "https://github.com/createdbyjod-code/Ty-infinity/releases/download/v1.0.0/Ty-infinity.apk",
+  "apkUrl": "https://raw.githubusercontent.com/createdbyjod-code/Ty-infinity/dist/Ty-infinity.apk",
   "releaseUrl": "https://github.com/createdbyjod-code/Ty-infinity/releases/tag/v1.0.0",
   "sha256": "ac3f8231ec973f385e1df729bc758a689a0155c44257e167d36c521d6f421d15",
   "changelog": {

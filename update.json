@@ -1,24 +1,24 @@
 {
-  "version": "2.6.0",
-  "versionCode": 260,
-  "tag": "v2.6.0",
+  "version": "2.6.1",
+  "versionCode": 261,
+  "tag": "v2.6.1",
   "releaseDate": "2026-12-29",
   "minSdk": 28,
   "abi": "arm64-v8a,armeabi-v7a,x86_64",
-  "apkName": "HoneypotDetector-v2.6.0-multiabi.apk",
-  "apkUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/download/v2.6.0/HoneypotDetector-v2.6.0-multiabi.apk",
-  "releaseUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/tag/v2.6.0",
-  "sha256": "c03708fc8ffb50d66b51e81ed316bc19b2f15846fd06b7554daa5045b2b9babe",
+  "apkName": "HoneypotDetector-v2.6.1-multiabi.apk",
+  "apkUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/download/v2.6.1/HoneypotDetector-v2.6.1-multiabi.apk",
+  "releaseUrl": "https://github.com/mingzun09/Honeypot-Detector/releases/tag/v2.6.1",
+  "sha256": "e519d50e3e85b6f6c584842670c4ceba6c58c4da2c7736d7c78e64d29eb89a5e",
   "changelog": {
     "zh": [
-      "原生核心全面重写为零 STL C++20（-DANDROID_STL=none -fno-exceptions -fno-rtti -fno-use-cxa-atexit）+ 最小 ARM64/ARM32/x86_64 汇编抽象层，引入 RAII（ScopedFd/ScopedMmap/OwnedBuf/SafeJsonWriter/ScopedAIBinder/ScopedAParcel/CheckedSpan），正式支持 arm64-v8a、armeabi-v7a 与 x86_64 三架构（64 位 16KB 对齐，零 libc++/__cxa_atexit 自污染）",
-      "探针源码级增强与多环境降噪：[A10] 修正 SecurityLevel::KEYSTORE=100 与前向解析；[B12] 升级用户态+内核原始 rt_sigaction 双层审计；[B3] 修正 Bionic needs_recompaction() 同页公式、Android 9–13 长度守卫与 RenderThread 并发 dlopen 竞态；[B5] 支持 DT_REL/DT_RELA 与 2048 库上限及分块安全拷贝；[C2] 8 KiB 流式 maps 消除截断误报；[D5] 非 ARM64 自动降级、Mode B 调整为 Tier-2；[A2/A3/A7/A8] 支持离线纯 RKP（24/16 等）降级、锁 BL 自定义 AVB（SELF_SIGNED_YELLOW）与未钉扎 OEM 根安全收敛；刷新 Google 官方离线 CRL 快照至 1,828 条",
-      "可测试架构、安全合规与完整验证：新增 NativeProbeGateway 与 ProbePipelinePlanner（支持跨子域指定），关闭 Release 外部 Intent 落盘与敏感日志（含 soter-core 静默），启用完整 Release Lint（0 错误）并完成 33 项 JVM 单测 + 95 项原生双架构单测 + 33 项独立代码审计闭环修复"
+      "新增 6 项非侧信道确定性内核/VFS/属性/包结构审计升级：[C6] 增加只读系统分区孤立 VMA 设备号审计（识别懒卸载后脱离 mountinfo 的映射）；[B5] 增加匿名包装句柄（fstatfs==ANON_INODE_FS_MAGIC 且 readlink 伪装为真实路径、字符设备 st_rdev==0）及内核驱动匿名 FD 检测",
+      "增强属性与软重启交叉验证：[D3] 增加 user 构建下 ro.force.debuggable=1、/dev/__properties__/* 映射 (deleted)/inode 替换及经冷启 RTC 校准的 properties_serial 相对 property_info ctime 滞后校验；[D6] 联合 crashrecovery.rescue_boot_count=0 与启动代际确证软重启；[D1A] 在 Seccomp 放行 __NR_reboot 时追加异步信号安全子进程探测驱动 FD 注入",
+      "增强隔离孵化器与包结构闭环：[D1] 在 AppZygote 中新增次级 selinuxfs 控参校验、sidtab 统计与 NETLINK_SELINUX 绑定遥测；[B16] 新增合规 <queries> 深链协议与原生打包结构审计通道（穿透改包名/分支/重打包管理包，需多项独立结构特征并存以保持零误报），通过 34 项 JVM 单测、95 项 ARM64 原生单测与 Release Lint 0 错误门禁"
     ],
     "en": [
-      "Rewrote native-core into zero-STL C++20 (-DANDROID_STL=none -fno-exceptions -fno-rtti -fno-use-cxa-atexit) with minimal ARM64/ARM32/x86_64 assembly abstraction and RAII primitives (ScopedFd/ScopedMmap/OwnedBuf/SafeJsonWriter/ScopedAIBinder/ScopedAParcel/CheckedSpan), expanding builds to arm64-v8a, armeabi-v7a, and x86_64 (16KB aligned on 64-bit, zero libc++/__cxa_atexit self-pollution)",
-      "AOSP-verified probe upgrades & FP controls: fixed [A10] SecurityLevel::KEYSTORE=100 and forward-compatible KeyParameter parsing; upgraded [B12] to dual-layer user + raw kernel rt_sigaction audit; hardened [B3] with exact Bionic same-page needs_recompaction() math, Android 9–13 st_size guard, and concurrent-dlopen verification; expanded [B5] to DT_REL+DT_RELA, 2048-lib cap, and chunked safe copy; moved [C2] to 8 KiB streaming /proc/self/maps; gated [D5] to AArch64 and Mode B to Tier-2; handled offline RKP (24/16), locked custom-AVB (SELF_SIGNED_YELLOW), and unpinned OEM roots safely; refreshed offline Google CRL snapshot to 1,828 entries",
-      "Architecture, release hardening & verification: added testable NativeProbeGateway & cross-subdomain ProbePipelinePlanner, gated release external-intent dumps and silenced release soter-core logs, enabled full Release Lint (0 errors), and passed 33 JVM unit tests, 95 native tests on both x86_64 & arm64-v8a, and all 33 independent code audit fixes"
+      "Added 6 non-side-channel deterministic native/VFS/property/package upgrades: [C6] detects read-only system VMAs whose backing device is absent from mountinfo after lazy unmount; [B5] detects wrapped anon-inode FDs spoofing real paths (ANON_INODE_FS_MAGIC, S_ISCHR with st_rdev==0) and kernel driver anon-inode FDs",
+      "Hardened property, soft-reboot & syscall audits: [D3] flags ro.force.debuggable=1 on user builds, unlinked/replaced /dev/__properties__/* mappings, and RTC-calibrated properties_serial ctime lag relative to property_info; [D6] corroborates crashrecovery.rescue_boot_count=0 with boot generation counters; [D1A] runs an async-signal-safe child check for kernel FD injection whenever Seccomp permits __NR_reboot",
+      "Expanded AppZygote & package structural checks: [D1] adds controlled secondary selinuxfs endpoint probes plus sidtab and NETLINK_SELINUX telemetry; [B16] adds a compliant <queries> deep-link and APK structural audit channel (multi-signal Tier-1 gate for zero FP across renamed/repacked packages), passing 34 JVM unit tests, 95 native ARM64 tests, and 0 Release Lint errors"
     ]
   }
 }

@@ -26,6 +26,7 @@
 #include <sys/system_properties.h>
 #include <sys/un.h>
 #include <sys/vfs.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #ifndef F_SEAL_SHRINK
@@ -1893,19 +1894,48 @@ void hb_probe_b5_elf_got_text_env(hb_ctx_t *ctx) {
                           raw_got_ptr);
     }
 
-    /* Name-agnostic sealed memfd / SO_PEERCRED uid==0 / threads / NativeBridge audit */
+    /* Name-agnostic sealed memfd / wrapped anon_inode FD / SO_PEERCRED uid==0 / threads / NativeBridge audit */
     uint64_t t1 = hb_monotonic_us();
-    int fd_hits = 0, sealed_memfd = 0, root_sock_hits = 0, small_ros_memfd = 0, thr_hits = 0;
+    int fd_hits = 0, wrapped_fd_hits = 0, sealed_memfd = 0, root_sock_hits = 0, small_ros_memfd = 0, thr_hits = 0;
     char env_ev[340] = "";
 
     for (int i = 0; i < snap->fd_count; ++i) {
         const hb_fd_entry_t *fe = &snap->fds[i];
         if (strstr(fe->target, "/data/adb") || strstr(fe->target, "zygisk") ||
             strstr(fe->target, "lspd") || strstr(fe->target, "lsposed") ||
-            strstr(fe->target, "riru") || strstr(fe->target, "frida")) {
+            strstr(fe->target, "riru") || strstr(fe->target, "frida") ||
+            strstr(fe->target, "[ksu_driver") || strstr(fe->target, "[ksu_fdwrapper]") ||
+            strstr(fe->target, "[ksu_sulog]") || strstr(fe->target, "[ksu_uid_policy]")) {
             fd_hits++;
             if (env_ev[0] == '\0') snprintf(env_ev, sizeof(env_ev), "fd=%d -> %s", fe->fd_num, fe->target);
             continue;
+        }
+        /* Deterministic wrapped-FD / fake-TTY check: readlink shows real '/...' path yet fstatfs == ANON_INODE_FS_MAGIC */
+        if (fe->target[0] == '/' && fe->fd_num >= 0) {
+            struct statfs sfs;
+            if (fstatfs(fe->fd_num, &sfs) == 0 &&
+                static_cast<unsigned long>(sfs.f_type) == 0x09041934UL /* ANON_INODE_FS_MAGIC */) {
+                char cur_link[160] = "";
+                char fdp[48];
+                snprintf(fdp, sizeof(fdp), "/proc/self/fd/%d", fe->fd_num);
+                long rl = hb::sys::readlinkat(AT_FDCWD, fdp, cur_link, sizeof(cur_link) - 1u);
+                if (rl > 0 && cur_link[0] == '/') {
+                    cur_link[rl] = '\0';
+                    struct stat fst;
+                    int chr_rdev0 = (fstat(fe->fd_num, &fst) == 0 && S_ISCHR(fst.st_mode) && fst.st_rdev == 0) ? 1 : 0;
+                    char se_lbl[96] = "";
+                    ssize_t xl = fgetxattr(fe->fd_num, "security.selinux", se_lbl, sizeof(se_lbl) - 1u);
+                    if (xl > 0) se_lbl[xl] = '\0';
+                    wrapped_fd_hits++;
+                    fd_hits++;
+                    if (env_ev[0] == '\0') {
+                        snprintf(env_ev, sizeof(env_ev),
+                                 "wrapped anon_inode fd=%d spoofed_path=%s chr_rdev0=%d se=%s",
+                                 fe->fd_num, cur_link, chr_rdev0, se_lbl[0] ? se_lbl : "n/a");
+                    }
+                    continue;
+                }
+            }
         }
         if (fe->seals >= 0 && strstr(fe->target, "jit") == nullptr &&
             !is_legit_non_exec_memfd_name(fe->target)) {
@@ -1987,6 +2017,7 @@ void hb_probe_b5_elf_got_text_env(hb_ctx_t *ctx) {
         jw_env.begin_obj();
         jw_env.kv_i64("fdsScanned", snap->fd_count, false);
         jw_env.kv_i64("fdHits", fd_hits, true);
+        jw_env.kv_i64("wrappedFdHits", wrapped_fd_hits, true);
         jw_env.kv_i64("sealedMemfd", sealed_memfd, true);
         jw_env.kv_i64("rootSockHits", root_sock_hits, true);
         jw_env.kv_i64("smallRosMemfd", small_ros_memfd, true);

@@ -17,7 +17,7 @@
 3. 自 UID への `setpriority(PRIO_USER, my_uid, +10)` は優先度を恒久的に下げます（代わりに `-20` を渡すと `find_user()` 通過後に `-EACCES` となり、副作用ゼロで同等の観測ができます）；
 4. 並列 `Signature.initSign()` のスロット負荷試験を通常の鍵証明より先に実行すると、セキュアエレメントの LRU 追い出しが発生します。
 
-そのため `v2.6.0` ではゼロ STL C++20 ネイティブコア [hb_engine.cpp](../native-core/src/hb_engine.cpp)・[hb_snapshot.cpp](../native-core/src/hb_snapshot.cpp)・[hb_arch_syscall.hpp](../native-core/src/hb_arch_syscall.hpp) と [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) にて以下の順序を厳格に適用し（`arm64-v8a`/`armeabi-v7a`/`x86_64` 対応）、Phase 0–1 で現場を凍結した後に独立エンジンを並列実行します（自己汚染ゼロで 50%–70% 高速化）：
+そのため `v2.6.1` ではゼロ STL C++20 ネイティブコア [hb_engine.cpp](../native-core/src/hb_engine.cpp)・[hb_snapshot.cpp](../native-core/src/hb_snapshot.cpp)・[hb_arch_syscall.hpp](../native-core/src/hb_arch_syscall.hpp) と [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) にて以下の順序を厳格に適用し（`arm64-v8a`/`armeabi-v7a`/`x86_64` 対応）、Phase 0–1 で現場を凍結した後に独立エンジンを並列実行します（自己汚染ゼロで 50%–70% 高速化）：
 
 | フェーズ | モード | 実行内容と隔離機構 | 対象の検査 |
 | :--- | :--- | :--- | :--- |
@@ -58,7 +58,7 @@
 - **`B4` メモリマップ・リンカ閉ループと隠蔽イメージ監査（`vma_linker_closure`）**：本物の JIT は `MAP_SHARED` かつ同一 inode の `/memfd:jit*` と対になる必要があります。未登録 ELF、ヘッダ消去 3 セグメント、特殊ラベル付き匿名 TLS ページ、`"/jit-cache"` 幻影パス、`mlock` トランポリン、4 ページダーティ `---p` 罠マップを検出します（`mincore()` + 安全なパイプ読取）。
 - **`B5` コア共有ライブラリのコードセグメント ディスク・メモリ整合性（`core_elf_text_audit`）**：コア `.text`（最大 32MB）をバイト単位で比較します。
 - **`B5` 全シンボルジャンプテーブル・GOT 帰属監査（`full_elf_got_audit`）**：最大 2,048 ライブラリの `DT_RELA`/`DT_REL` `JUMP_SLOT` と `GLOB_DAT`（`STT_FUNC`）を監査し、重要ラッパーの入口を `dladdr` で確認します。
-- **`B5` プロセス FD・匿名メモリファイル・ソケット環境（`proc_fd_memfd_env`）**：読み取り専用で封印された非 JIT `memfd` と `SO_PEERCRED uid == 0` ソケット（Tier 2）。
+- **`B5` プロセス FD・匿名メモリファイル・ソケット環境（`proc_fd_memfd_env`）**：読み取り専用で封印された非 JIT `memfd` と `SO_PEERCRED uid == 0` ソケット（Tier 2）に加え、カーネル匿名ドライバ FD と実パスを偽装する匿名ラッパー FD（`ANON_INODE_FS_MAGIC`／`st_rdev == 0`、Tier 1）を検証します。
 - **`B6` ユーザープロセス優先度システムコール双方向整合性（`user_prio_consistency`）**：非降格 `setpriority(-20)` の双方向比較に加え、`voluntary_ctxt_switches` ロックステップでユーザー空間通知による横取りを識別します——純正では 32 回で増分 `0`、横取り時は `>= 28`（実機 `32/32` 対 `getpid` の `0/0`）。
 - **`B6` 稼働中システムアンカー UID 優先度照会（`live_anchor_prio`）**：必ず稼働しているシステムコンポーネント UID の優先度を照会します。
 - **`B7` デバッグ設定整合性・インストール元署名閉ループ（`debug_settings_install_src`）**：`ADB_ENABLED`（`call` / `query`）↔ `init.svc.adbd` ↔ `USB_STATE` と `InstallSourceInfo` 署名閉ループ。Android 17+ の純正秘匿時は自動スキップ。
@@ -73,7 +73,7 @@
 - **`B13` 隔離視点のプロファイル鏡像・稼働プロセス整合性（`isolated_profile_cgroup`）**：`uid_<U>/cgroup.events` の `"populated 1"` を読み取り（アンインストール残骸で誤導される `st_nlink` は不使用）、`getpriority` が `-ESRCH` の UID は 5ms 後に再確認し、`prioVisibleOther > 0` を条件として選択的隠蔽と全体遮断を厳密に区別。`/data/misc/profiles/{cur,ref}` と `/data/user{,_de}` も比較します。読取権限なし／Android 18 では降格。
 - **`B14` ユーザー優先度照会の閾値越え応答ステップ異常（`prio_threshold_step`、Tier 2）**：ゼロ `malloc` 子プロセスを `CPU 0` に固定し、64 回の遅延校正と 1.5 秒上限の下で、存在しない 5 UID に対し 3 ラウンド 4 対の対称 ABBA 計測を行います。
 - **`B15` プロセス初期 I/O 会計・チャネル自己検査（`early_io_accounting`、Tier 2）**：`instantiateClassLoader()` で `task_io_accounting` を採取（Release では一時的に `PR_SET_DUMPABLE` を切替え即復元）し、純 `ioctl` ゼロ増分自己校正、`signal->ioac` 保存則、名前長が等しいプロセス間のバイナリ短書込密度（平均 `<= 28` バイト／回、2/2 回コールドスタート確認）を組み合わせます。
-- **`B16` インストールセッション存在性・サイドロード記録閉ループ監査（`pkg_installer_oracle`）**：権限不要の `PackageInstaller` `MODE_INHERIT_EXISTING` 10 バイト無効ペイロード検証ショートサーキット（3 点自己校正、単一受信器 3 並列・4.0 秒上限、近傍再確認およびシステムアンカー校正による `A11` 連携、ポップアップなし）と、Oplus / ColorOS の `Settings.Secure.debug_package` サイドロード記録（コミュニティ Issue `#2` に謝意）を併用し、階層化リスク一覧のみで照合して通常サイドロードの誤検知を防ぎます。
+- **`B16` インストールセッション存在性・サイドロード記録閉ループ監査（`pkg_installer_oracle`）**：権限不要の `PackageInstaller` `MODE_INHERIT_EXISTING` 10 バイト無効ペイロード検証ショートサーキット（3 点自己校正、単一受信器 3 並列・4.0 秒上限、近傍再確認およびシステムアンカー校正による `A11` 連携、ポップアップなし）、準拠 `<queries>` ディープリンク・APK 構造マルチシグナル監査（改名／再パッケージ検出、誤検知ゼロ）および Oplus / ColorOS の `Settings.Secure.debug_package` サイドロード記録（コミュニティ Issue `#2` に謝意）を併用します。
 
 ### 領域 C：マウントトポロジとファイルシステム（9 項目）
 
@@ -82,21 +82,21 @@
 - **`C3` RO ディレクトリの物理レイアウト・実パス異常（`vfs_ro_dirent`）**：`d_off` 上限とカーソル署名、ASCII 辞書順、`st_nlink == 2 + サブディレクトリ数`（RO EXT4 含む）、`d_ino == stx_ino` を検証。**ディレクトリバイト台帳**（`I1` 終端オフセット `== st_size`、`I2` Linux 6.0+ 毎エントリ `+12` と 4.19 バックポート／5.4–5.19 ブロック粒度の二重セマンティクスおよび端末内方言整合性検証、`I3` 末尾ブロック `12 × n + Σlen(name)` 閉合）はサイズ・リンク数の偽装にも耐えます。`getdents64` に現れたのに `statx` が `-ENOENT` ならルックアップ経路の隠蔽です。`soterAppDirAnom` を `A11` に提供します。
 - **`C4` クロスマウント名前変更境界・一時スケルトンディレクトリ異常（`vfs_rename_boundary`）**：`renameat2 (276)` は同一マウントで常に `-EROFS`、隠しサブマウントでは `-EXDEV`。`tmpfs` スケルトンも確認します。
 - **`C5` マウントトポロジ・マウント ID 欠番・オーバーレイ異常（`vfs_mount_topology`）**：4 条件のベンダー RO オーバーレイホワイトリスト、`STATX_MNT_ID` / `STATX_MNT_ID_UNIQUE` による後発マウント検出、`mountstats` は `ENOENT` のみ警告。システム `app` / SOTER パスの遮蔽マウントを記録し（`soterMountAnom`）、`mnt_id` 欠番はベンダーオーバーレイと連続する `master:<N>` 伝播グループを除外した上で純粋なテレメトリ（`holes` / `idaGapsSkipped` / `holeSample`）として保持し、単独では警告しません。
-- **`C6` グローバル異常マウント残骸・プリロードページ内容異常（`vfs_global_residue`）**：非標準 `debugfs`、`/proc` と `/sys` の `tmpfs` 遮蔽、Zygote マップのデバイス分裂、`loop` 差集合、最大 32 個のゼロダーティ Zygote マップ先頭 4KB とディスク `pread64` の比較。
+- **`C6` グローバル異常マウント残骸・プリロードページ内容異常（`vfs_global_residue`）**：非標準 `debugfs`、`/proc` と `/sys` の `tmpfs` 遮蔽、Zygote マップのデバイス分裂および遅延アンマウントで `mountinfo` から消えた孤立デバイス、`loop` 差集合、最大 32 個のゼロダーティ Zygote マップ先頭 4KB とディスク `pread64` の比較。
 - **`C7` FD マウント ID とファイルシステムメタデータ整合性（`vfs_fdinfo_consistency`）**：`/proc/self/fdinfo/<fd>` の `mnt_id` / `ino` と `statfs("/proc/self/fd/<fd>")`・`statx` を三方照合します。
 - **`C8` RO ディレクトリ位置決めの冪等性・カーソル列異常（`vfs_dir_lseek`）**：連続 `lseek(SEEK_END)` は冪等、新規オープンの `lseek(12)` は `-EINVAL` にならず、`d_off` は線形 `1, 2, 3, 4` にならないはずです。呼出元が「偽装ビュー」スコープでも露呈します。
 - **`C9` ファイルイベント監視の実デバイス番号・ハンドル異常（`vfs_inotify_fdinfo`）**：`inotify` fdinfo の `sdev` / `ino` / `fhandle-bytes` が `statx` とスーパーブロック基準に一致し、合成 inode や `-EOPNOTSUPP` がないことを確認します。
 
 ### 領域 D：カーネル基盤とセキュリティポリシー（8 項目）
 
-- **`D1` 隔離 Zygote のセキュリティポリシー・ステータスページ整合性（`appzygote_selinux_status`）**：`avd.seqno == status.policyload`（`>= 4` 対 `0` のサイレントホットリロード乖離含む）、`enforce` 整合、`SELINUX_MAGIC`、`st_size == 0`、`pread64(off=4)`、範囲外 `mmap` の `-EIO`、`mmap(RW)` / `mprotect(RW)` の拒否、`VmFlags`。
+- **`D1` 隔離 Zygote のセキュリティポリシー・ステータスページ整合性（`appzygote_selinux_status`）**：`avd.seqno == status.policyload`（`>= 4` 対 `0` のサイレントホットリロード乖離含む）、`enforce` 整合、`SELINUX_MAGIC`、`st_size == 0`、`pread64(off=4)`、範囲外 `mmap` の `-EIO`、`mmap(RW)` / `mprotect(RW)` の拒否、`VmFlags` に加え、補助 `selinuxfs` エンドポイントの対照検証および `sidtab` / `NETLINK_SELINUX` テレメトリを記録します。
 - **`D2` マルチプロセス RO マウント・ディレクトリ視野差分異常（`tri_process_view_diff`）**：メイン・隔離 Zygote・隔離プロセスで RO マウントハッシュ、7 ディレクトリ（`/system_ext/app`・`/product/app` 含む）と 10 ホットスポットファイル（2 箇所の `SoterService.apk` 含む）の指紋を比較し（`-EACCES` 厳格除外）、`soterScopeSplit` を出力します。
 - **`D2S` セキュリティ強制モード・ポリシーインターフェースアクセス異常（`selinux_enforcing_audit`）**：DAC 上は全員読取可の `/sys/fs/selinux/{enforce,status,policyvers}` を `openat(O_RDONLY)` で探査し、開ければ Permissive モードです。
-- **`D3` システムプロパティ共有メモリ領域・RO プロパティ改ざん（`prop_area_integrity`）**：`property_info` とディスク `*_property_contexts` の差分、不変 `ro.*` 12 項目の書込回数、列挙後の 150+ `prop_area` 再走査による削除墓標と物理割当の単調性。
+- **`D3` システムプロパティ共有メモリ領域・RO プロパティ改ざん（`prop_area_integrity`）**：`property_info` とディスク `*_property_contexts` の差分、不変 `ro.*` 12 項目の書込回数、`user` ビルドの `ro.force.debuggable=1`、置換された `/dev/__properties__/*` マップ、RTC 校正済み `properties_serial` の相対 `ctime` 遅延、150+ `prop_area` の削除墓標と物理割当の単調性。
 - **`D4` プロセス入口アンカー・カーネルバージョン・チップ ID 整合性（`kernel_entry_anchor`）**：`AT_ENTRY` の 3 ソース一致、`[vdso]` バージョンと `uname()`、コア固定での `MIDR_EL1`。
-- **`D1A` カーネルシステムコール ABI 優先順位・ガードページ検証（`kernel_abi_guard`）**：`PROT_NONE` ガードページと `execveat (281)` で「パス取得が先、フラグ検証が後」の順序を確認します。
+- **`D1A` カーネルシステムコール ABI 優先順位・ガードページ検証（`kernel_abi_guard`）**：`PROT_NONE` ガードページと `execveat (281)` で「パス取得が先、フラグ検証が後」の順序を確認し、`__NR_reboot` が許可される場合は非同期シグナル安全な子プロセスで異常 FD 注入も検証します。
 - **`D5` 負長 truncate システムコール境界挙動異常（`abi_truncate_boundary`）**：AArch64 カーネル限定（他 ABI では「利用不可」に降格）。`__NR_truncate (45)` は純正では `user_path()` 前に `-EINVAL` を返します。カーネル `< 6.7`（Tier 1）/ `>= 6.7`（Tier 2）の 2 モードで非同期シグナル安全な子プロセスから追加ページアクセスを検出します（ゼロ `malloc`）。
-- **`D6` ポリシーノード時刻断層・サービスソフトリブート世代（`policy_timestamp_chronometer`）**：`/sys/fs/selinux/enforce` の更新時刻と他のポリシーノード・起動時刻の断層（Tier 1）、`init.svc.zygote` / `surfaceflinger` / `sys.boot_completed` と `statsd` / `tombstoned` のソフトリブート世代比較（Tier 2）。
+- **`D6` ポリシーノード時刻断層・サービスソフトリブート世代（`policy_timestamp_chronometer`）**：`/sys/fs/selinux/enforce` の更新時刻と他のポリシーノード・起動時刻の断層（Tier 1）、`init.svc.zygote` / `surfaceflinger` / `sys.boot_completed` と `crashrecovery.rescue_boot_count=0` を組み合わせた `statsd` / `tombstoned` 対照のソフトリブート世代比較（Tier 2）。
 
 ---
 

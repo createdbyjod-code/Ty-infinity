@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <link.h>
+#include <linux/netlink.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -19,6 +20,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/vfs.h>
@@ -420,6 +422,22 @@ static void probe_selinux_context_exists(const char *ctx_str, int *out_rc, int *
     } else {
         *out_rc = static_cast<int>(w);
     }
+}
+
+static int probe_selinux_write_ep_once(const char *ep_path, const char *payload, int *out_err) noexcept {
+    if (out_err) *out_err = 0;
+    long fd_raw = hb::sys::openat(AT_FDCWD, ep_path, O_RDWR | O_CLOEXEC, 0);
+    if (fd_raw < 0) {
+        if (out_err) *out_err = static_cast<int>(-fd_raw);
+        return -1;
+    }
+    hb::ScopedFd fd(static_cast<int>(fd_raw));
+    long w = hb::sys::write(fd.get(), payload, strlen(payload));
+    if (w < 0) {
+        if (out_err) *out_err = static_cast<int>(-w);
+        return -1;
+    }
+    return static_cast<int>(w);
 }
 
 static void probe_selinux_access_av(
@@ -1501,6 +1519,106 @@ char *hb_run_appzygote_probe_json_alloc(void) {
         }
     }
 
+    /* 2c. Secondary unhooked selinuxfs endpoints (create/relabel/member/user), sidtab & NETLINK_SELINUX telemetry */
+    int unhooked_se_open_mask = 0, unhooked_se_hits = 0;
+    char unhooked_se_ev[192] = "";
+    {
+        struct se_ep_spec {
+            const char *name;
+            const char *path;
+            int bit;
+            const char *pos_fmt;
+            const char *neg_fmt;
+            const char *ksu_fmt;
+        };
+        static const se_ep_spec k_eps[] = {
+            { "create",  "/sys/fs/selinux/create",  1,
+              "u:r:untrusted_app:s0 u:object_r:app_data_file:s0 %d",
+              "u:r:_hb_no_type:s0 u:object_r:app_data_file:s0 %d",
+              "u:r:ksu:s0 u:object_r:app_data_file:s0 %d" },
+            { "relabel", "/sys/fs/selinux/relabel", 2,
+              "u:r:untrusted_app:s0 u:object_r:app_data_file:s0 %d",
+              "u:r:_hb_no_type:s0 u:object_r:app_data_file:s0 %d",
+              "u:r:ksu:s0 u:object_r:app_data_file:s0 %d" },
+            { "member",  "/sys/fs/selinux/member",  4,
+              "u:r:untrusted_app:s0 u:object_r:app_data_file:s0 %d",
+              "u:r:_hb_no_type:s0 u:object_r:app_data_file:s0 %d",
+              "u:r:ksu:s0 u:object_r:app_data_file:s0 %d" },
+            { "user",    "/sys/fs/selinux/user",    8,
+              "u:r:untrusted_app:s0 u",
+              "u:r:_hb_no_type:s0 u",
+              "u:r:ksu:s0 u" },
+        };
+        for (size_t i = 0; i < sizeof(k_eps) / sizeof(k_eps[0]); ++i) {
+            if (i < 3u && cls_file <= 0) continue;
+            char p_pos[160], p_neg[160], p_ksu[160];
+            if (i < 3u) {
+                snprintf(p_pos, sizeof(p_pos), k_eps[i].pos_fmt, cls_file);
+                snprintf(p_neg, sizeof(p_neg), k_eps[i].neg_fmt, cls_file);
+                snprintf(p_ksu, sizeof(p_ksu), k_eps[i].ksu_fmt, cls_file);
+            } else {
+                snprintf(p_pos, sizeof(p_pos), "%s", k_eps[i].pos_fmt);
+                snprintf(p_neg, sizeof(p_neg), "%s", k_eps[i].neg_fmt);
+                snprintf(p_ksu, sizeof(p_ksu), "%s", k_eps[i].ksu_fmt);
+            }
+            int e_pos = 0, e_neg = 0, e_ksu = 0;
+            int r_pos = probe_selinux_write_ep_once(k_eps[i].path, p_pos, &e_pos);
+            if (r_pos > 0) {
+                unhooked_se_open_mask |= k_eps[i].bit;
+                int r_neg = probe_selinux_write_ep_once(k_eps[i].path, p_neg, &e_neg);
+                if (r_neg < 0 && e_neg == EINVAL) {
+                    int r_ksu = probe_selinux_write_ep_once(k_eps[i].path, p_ksu, &e_ksu);
+                    if (r_ksu > 0) {
+                        unhooked_se_hits++;
+                        if (!unhooked_se_ev[0]) {
+                            snprintf(unhooked_se_ev, sizeof(unhooked_se_ev),
+                                     "selinuxfs/%s resolved privileged domain (rc=%d vs neg=EINVAL)",
+                                     k_eps[i].name, r_ksu);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    int sidtab_entries = -1, sidtab_err = 0;
+    {
+        long sfd = hb::sys::openat(AT_FDCWD, "/sys/fs/selinux/ss/sidtab_hash_stats", O_RDONLY | O_CLOEXEC, 0);
+        if (sfd < 0) {
+            sidtab_err = static_cast<int>(-sfd);
+        } else {
+            hb::ScopedFd fd(static_cast<int>(sfd));
+            char sb[256] = "";
+            long nr = hb::sys::read(fd.get(), sb, sizeof(sb) - 1u);
+            if (nr > 0) {
+                sb[nr] = '\0';
+                int ent = -1;
+                if (sscanf(sb, "entries: %d", &ent) == 1 && ent >= 0) sidtab_entries = ent;
+            }
+        }
+    }
+
+    int nl_selinux_bind_ok = 0, nl_selinux_err = 0;
+    {
+        constexpr int kNetlinkSelinux = 7;
+        constexpr uint32_t kSelnlGrpPolicyloadMask = 1u << 1; /* SELNL_GRP_POLICYLOAD = 2 */
+        int nfd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, kNetlinkSelinux);
+        if (nfd < 0) {
+            nl_selinux_err = errno;
+        } else {
+            hb::ScopedFd fd(nfd);
+            struct sockaddr_nl sa;
+            memset(&sa, 0, sizeof(sa));
+            sa.nl_family = AF_NETLINK;
+            sa.nl_groups = kSelnlGrpPolicyloadMask;
+            if (bind(fd.get(), reinterpret_cast<struct sockaddr *>(&sa), sizeof(sa)) == 0) {
+                nl_selinux_bind_ok = 1;
+            } else {
+                nl_selinux_err = errno;
+            }
+        }
+    }
+
     /* 3. Mountinfo summary + J4 lightweight C1/C4 + KSM-T6 RO scope fp + TSY-T2 cgroup/prio */
     ScopedMallocStr mibuf;
     int mi_lines = -1, ro_lines = 0, dbg_cnt = 0;
@@ -1595,6 +1713,13 @@ char *hb_run_appzygote_probe_json_alloc(void) {
     jw.kv_i64("mprotErr", st_mprot_err, true);
     jw.kv_i64("vmFlagsOk", st_vmflags_ok, true);
     jw.kv_str("vmFlags", st_vmflags, true);
+    jw.kv_i64("unhookedSeOpenMask", unhooked_se_open_mask, true);
+    jw.kv_i64("unhookedSeHits", unhooked_se_hits, true);
+    jw.kv_str("unhookedSeEv", unhooked_se_ev, true);
+    jw.kv_i64("sidtabEntries", sidtab_entries, true);
+    jw.kv_i64("sidtabErr", sidtab_err, true);
+    jw.kv_i64("nlSelinuxBindOk", nl_selinux_bind_ok, true);
+    jw.kv_i64("nlSelinuxErr", nl_selinux_err, true);
     jw.kv_i64("mountinfoLines", mi_lines, true);
     jw.kv_i64("roMountLines", ro_lines, true);
     jw.kv_str("roMountHash", ro_hash_hex, true);

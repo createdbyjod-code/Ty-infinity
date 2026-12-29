@@ -421,4 +421,71 @@ class SoterAndB16LogicTest {
             ),
         )
     }
+
+    @Test
+    fun b16DeepLinkStructuralAudit_detectsForkedAndRepackedManagersWithZeroFp() {
+        // 1. Forked & repacked manager (e.g. renamed package with dual ksu:// schemes + libksud 1980 ZIP epoch + native triad)
+        val forkedRepacked = PackageInstallerSideChannelProbe.DeepLinkInspection(
+            pkg = "org.example.custommgr",
+            hasActionScheme = true,
+            hasWebUiScheme = true,
+            hasMagicaPreload = false,
+            hasMagicaService = false,
+            hasMagicaBootReceiver = true,
+            autoLateLoadEnabled = true,
+            hasLibKsud = true,
+            hasLibAdbRoot = true,
+            hasLibKernelsu = true,
+            repackTimestampSplit = true,
+        )
+        assertEquals(3, forkedRepacked.nativeLibCount)
+        assertTrue(forkedRepacked.isTier1Confirmed)
+        assertTrue(PackageInstallerSideChannelProbe.isRepack1980Epoch(315532800000L, 347158860000L))
+        assertFalse(PackageInstallerSideChannelProbe.isRepack1980Epoch(347158860000L, 347158860000L))
+
+        // 2. Renamed manager with preload + dual scheme even when APK is unreadable
+        val preloadOnly = PackageInstallerSideChannelProbe.DeepLinkInspection(
+            pkg = "com.renamed.mgr",
+            hasActionScheme = true,
+            hasWebUiScheme = true,
+            hasMagicaPreload = true,
+            hasMagicaService = true,
+            hasMagicaBootReceiver = false,
+            autoLateLoadEnabled = false,
+            hasLibKsud = false,
+            hasLibAdbRoot = false,
+            hasLibKernelsu = false,
+            repackTimestampSplit = false,
+        )
+        assertTrue(preloadOnly.isTier1Confirmed)
+
+        // 3. Benign app that coincidentally registers a single scheme without preload/native libs -> 0% FP!
+        val benignCoincidence = PackageInstallerSideChannelProbe.DeepLinkInspection(
+            pkg = "com.benign.viewer",
+            hasActionScheme = true,
+            hasWebUiScheme = false,
+            hasMagicaPreload = false,
+            hasMagicaService = false,
+            hasMagicaBootReceiver = false,
+            autoLateLoadEnabled = false,
+            hasLibKsud = false,
+            hasLibAdbRoot = false,
+            hasLibKernelsu = false,
+            repackTimestampSplit = false,
+        )
+        assertFalse(benignCoincidence.isTier1Confirmed)
+
+        // 4. Merging Channel 3 deep-link hit into B16 elevates to Tier-1 even when Channel 1/2 had no hit
+        val merged = PackageInstallerSideChannelProbe.mergeChannelHits(
+            piCalibrated = true,
+            piT1Hits = emptyList(),
+            piT2Hits = emptyList(),
+            piConfirmedAbsent = setOf("me.weishu.kernelsu"),
+            debugT1Hits = emptyList(),
+            debugT2Hits = emptyList(),
+            deepLinkT1Hits = listOf("org.example.custommgr"),
+        )
+        assertEquals(listOf("org.example.custommgr"), merged.tier1Hits)
+        assertTrue(merged.tier2Hits.isEmpty())
+    }
 }

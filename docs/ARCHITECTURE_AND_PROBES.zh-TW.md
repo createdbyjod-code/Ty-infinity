@@ -17,7 +17,7 @@
 3. 對自身 UID 呼叫 `setpriority(PRIO_USER, my_uid, +10)` 會永久降低本行程排程優先權（改傳 `-20` 可在 `find_user()` 之後因權限不足回傳 `-EACCES`，達成零副作用等效觀測）；
 4. 並發 `Signature.initSign()` 硬體槽位壓測若先於常規金鑰證明執行，會觸發安全晶片 LRU 驅逐並干擾正常金鑰操作。
 
-因此 `v2.6.0` 在零 STL C++20 原生引擎 [hb_engine.cpp](../native-core/src/hb_engine.cpp)、[hb_snapshot.cpp](../native-core/src/hb_snapshot.cpp)、[hb_arch_syscall.hpp](../native-core/src/hb_arch_syscall.hpp) 與 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中強制實施以下拓撲序（相容 `arm64-v8a`/`armeabi-v7a`/`x86_64`，零自污染）：Phase 0–1 先凍結現場，再並發扇出獨立引擎，兼顧零自污染與 50%–70% 提速：
+因此 `v2.6.1` 在零 STL C++20 原生引擎 [hb_engine.cpp](../native-core/src/hb_engine.cpp)、[hb_snapshot.cpp](../native-core/src/hb_snapshot.cpp)、[hb_arch_syscall.hpp](../native-core/src/hb_arch_syscall.hpp) 與 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中強制實施以下拓撲序（相容 `arm64-v8a`/`armeabi-v7a`/`x86_64`，零自污染）：Phase 0–1 先凍結現場，再並發扇出獨立引擎，兼顧零自污染與 50%–70% 提速：
 
 | 階段 | 模式 | 執行內容與隔離機制 | 消費的檢測項 |
 | :--- | :--- | :--- | :--- |
@@ -58,7 +58,7 @@
 - **`B4` 記憶體映射與連結器閉環及隱身映像審計（`vma_linker_closure`）**：真實 JIT 必須為 `MAP_SHARED` 並與同 inode 的 `/memfd:jit*` 成對；偵測未登記 ELF、抹頭三段聚類、特殊標籤匿名 TLS 頁、`"/jit-cache"` 幻影路徑、`mlock` 跳板與 4 頁髒 `---p` 陷阱映射（`mincore()` + 安全管道讀取）。
 - **`B5` 核心共享庫程式碼段磁碟與記憶體一致性（`core_elf_text_audit`）**：核心庫 `.text`（上限 32MB）逐位元組比對。
 - **`B5` 全量符號跳轉表與全域偏移表歸屬審計（`full_elf_got_audit`）**：審計至多 2,048 個庫的 `DT_RELA`/`DT_REL` `JUMP_SLOT` 與 `GLOB_DAT`（`STT_FUNC`），並以 `dladdr` 校驗關鍵包裝函式入口。
-- **`B5` 行程句柄、匿名記憶體檔案與通訊端環境（`proc_fd_memfd_env`）**：唯讀密封的非 JIT `memfd` 與 `SO_PEERCRED uid == 0` 通訊端（Tier 2）。
+- **`B5` 行程句柄、匿名記憶體檔案與通訊端環境（`proc_fd_memfd_env`）**：唯讀密封的非 JIT `memfd` 與 `SO_PEERCRED uid == 0` 通訊端（Tier 2），並核驗內核匿名驅動句柄及偽裝真實路徑的匿名包裝句柄（`ANON_INODE_FS_MAGIC`／`st_rdev == 0`，Tier 1）。
 - **`B6` 使用者行程優先權系統呼叫雙向一致性（`user_prio_consistency`）**：無降權 `setpriority(-20)` 雙向比對；並以 `voluntary_ctxt_switches` 鎖步識別使用者態通知攔截——原生 32 次呼叫增量為 `0`，被攔截時 `>= 28`（實機 `32/32` 對照 `getpid` 的 `0/0`）。
 - **`B6` 核心存活系統錨點 UID 優先權查詢（`live_anchor_prio`）**：對必然存活的系統元件 UID 查詢優先權。
 - **`B7` 系統除錯設定一致性與安裝來源簽章閉環（`debug_settings_install_src`）**：`ADB_ENABLED`（`call` / `query`）↔ `init.svc.adbd` ↔ `USB_STATE` 交叉與 `InstallSourceInfo` 簽章閉環；Android 17+ 原生脫敏時自動跳過。
@@ -73,7 +73,7 @@
 - **`B13` 隔離視角設定鏡像與活體行程一致性（`isolated_profile_cgroup`）**：讀取 `uid_<U>/cgroup.events` 的 `"populated 1"`（不採用會被卸載殘留誤導的 `st_nlink`），對 `getpriority` 回傳 `-ESRCH` 者 5ms 複核且須 `prioVisibleOther > 0`，嚴格區分選擇性隱藏與全域阻斷；並比對 `/data/misc/profiles/{cur,ref}` 與 `/data/user{,_de}`；無讀取權限或 Android 18 時降級。
 - **`B14` 使用者優先權查詢跨閾值響應階躍異常（`prio_threshold_step`，Tier 2）**：零 `malloc` 子行程綁 `CPU 0`，64 次延遲標定與 1.5 秒硬超時，對 5 個不存在 UID 做 3 輪 4 對對稱 ABBA 採樣。
 - **`B15` 行程早期讀寫記帳與通道自檢（`early_io_accounting`，Tier 2）**：於 `instantiateClassLoader()` 採樣 `task_io_accounting`（Release 包臨時 `PR_SET_DUMPABLE` 並還原），結合純 `ioctl` 零增量自校準、`signal->ioac` 守恆差與名稱等長行程的二進位短寫密度（平均 `<= 28` 位元組／次，2/2 輪冷啟複核）。
-- **`B16` 安裝會話套件存在性與側載紀錄閉環審計（`pkg_installer_oracle`）**：零權限結合 `PackageInstaller` `MODE_INHERIT_EXISTING` 10 位元組無效負載校驗短路差異（三點自校準、單接收器 3 路並發、4.0s 預算、命中近鄰複核與系統錨點校準聯動 `A11`，零彈窗）及歐加系 `Settings.Secure.debug_package` 側載紀錄（致謝社群 Issue `#2`），僅依分層高危／伴生名單比對，普通側載軟體零誤報。
+- **`B16` 安裝會話套件存在性與側載紀錄閉環審計（`pkg_installer_oracle`）**：零權限結合 `PackageInstaller` `MODE_INHERIT_EXISTING` 10 位元組無效負載校驗短路差異（三點自校準、單接收器 3 路並發、4.0s 預算、命中近鄰複核與系統錨點校準聯動 `A11`，零彈窗）、合規 `<queries>` 深鏈與打包結構多訊號審計（穿透改包名／重打包管理包，零誤報）及歐加系 `Settings.Secure.debug_package` 側載紀錄（致謝社群 Issue `#2`）。
 
 ### 域 C：掛載拓撲與檔案系統（9 項）
 
@@ -82,21 +82,21 @@
 - **`C3` 唯讀目錄實體佈局與真實路徑異常（`vfs_ro_dirent`）**：`d_off` 上界與游標簽名、ASCII 字典序、`st_nlink == 2 + 子目錄數`（含唯讀 EXT4）、`d_ino == stx_ino`；**目錄位元組帳本**（`I1` 終偏移 `== st_size`、`I2` 雙語意校驗兼顧 Linux 6.0+ 逐項 `+12` 與舊版 4.19 回移／5.4–5.19 塊粒度及全機方言一致、`I3` 尾塊 `12 × n + Σlen(name)` 閉合）可抵抗大小與連結數偽造；`getdents64` 已列出卻 `statx` 回傳 `-ENOENT` 即為查找路徑遭隱藏；輸出 `soterAppDirAnom` 供 `A11` 聯合判定。
 - **`C4` 跨掛載點重新命名邊界與暫時骨架目錄異常（`vfs_rename_boundary`）**：`renameat2 (276)` 同掛載恆返 `-EROFS`、隱藏子掛載返回 `-EXDEV`；並檢查 `tmpfs` 骨架目錄。
 - **`C5` 掛載拓撲、掛載間隙與疊加掛載異常（`vfs_mount_topology`）**：四條件廠商唯讀疊加白名單、`STATX_MNT_ID` 與 `STATX_MNT_ID_UNIQUE` 後置掛載倒置、`mountstats` 僅 `ENOENT` 告警；記錄系統 `app` / SOTER 路徑遮蔽掛載（`soterMountAnom`）；`mnt_id` 間隔經廠商疊加與相鄰 `master:<N>` 傳播組豁免後僅作取證遙測（`holes` / `idaGapsSkipped` / `holeSample`），不單獨判疑。
-- **`C6` 全域異常掛載殘留與預載頁內容異常（`vfs_global_residue`）**：非標準 `debugfs`、`/proc` 與 `/sys` 下的 `tmpfs` 遮蔽、Zygote 映射設備分裂、`loop` 差集，以及至多 32 個零髒頁 Zygote 映射首 4KB 與磁碟 `pread64` 比對。
+- **`C6` 全域異常掛載殘留與預載頁內容異常（`vfs_global_residue`）**：非標準 `debugfs`、`/proc` 與 `/sys` 下的 `tmpfs` 遮蔽、Zygote 映射設備分裂與懶卸載孤立裝置號、`loop` 差集，以及至多 32 個零髒頁 Zygote 映射首 4KB 與磁碟 `pread64` 比對。
 - **`C7` 句柄掛載標識與檔案系統中繼資料一致性（`vfs_fdinfo_consistency`）**：`/proc/self/fdinfo/<fd>` 的 `mnt_id` / `ino` 與 `statfs("/proc/self/fd/<fd>")` 及 `statx` 三方比對。
 - **`C8` 唯讀目錄定位冪等性與游標序列異常（`vfs_dir_lseek`）**：連續 `lseek(SEEK_END)` 必須冪等、新開目錄 `lseek(12)` 不應為 `-EINVAL`、`d_off` 不應為線性 `1, 2, 3, 4`；即使呼叫方處於「偽裝視圖」作用域也會暴露。
 - **`C9` 檔案事件監控底層裝置號與句柄異常（`vfs_inotify_fdinfo`）**：`inotify` fdinfo 的 `sdev` / `ino` / `fhandle-bytes` 須與 `statx` 及超級塊基線一致，且無合成節點號與 `-EOPNOTSUPP`。
 
 ### 域 D：內核底座與安全策略（8 項）
 
-- **`D1` 隔離孵化器安全策略與狀態頁一致性（`appzygote_selinux_status`）**：`avd.seqno == status.policyload`（含 `>= 4` 對 `0` 的靜默熱重載脫節）、`enforce` 對齊、`SELINUX_MAGIC`、`st_size == 0`、`pread64(off=4)`、`mmap` 越界 `-EIO`、`mmap(RW)` / `mprotect(RW)` 被拒與 `VmFlags`。
+- **`D1` 隔離孵化器安全策略與狀態頁一致性（`appzygote_selinux_status`）**：`avd.seqno == status.policyload`（含 `>= 4` 對 `0` 的靜默熱重載脫節）、`enforce` 對齊、`SELINUX_MAGIC`、`st_size == 0`、`pread64(off=4)`、`mmap` 越界 `-EIO`、`mmap(RW)` / `mprotect(RW)` 被拒與 `VmFlags`；並控參探測次級 `selinuxfs` 端點與記錄 `sidtab` / `NETLINK_SELINUX` 遙測。
 - **`D2` 多行程唯讀掛載與目錄視野差分異常（`tri_process_view_diff`）**：主行程、隔離孵化器與隔離行程三方比對唯讀掛載雜湊、7 個目錄（含 `/system_ext/app`、`/product/app`）與 10 個熱點檔案（含兩處 `SoterService.apk`）指紋，嚴格排除 `-EACCES`，輸出 `soterScopeSplit`。
 - **`D2S` 安全強制模式與策略介面存取異常（`selinux_enforcing_audit`）**：以 `openat(O_RDONLY)` 探測 DAC 世界可讀的 `/sys/fs/selinux/{enforce,status,policyvers}`，能開啟即為寬容模式。
-- **`D3` 系統屬性共享記憶體域與唯讀屬性竄改（`prop_area_integrity`）**：`property_info` 與磁碟 `*_property_contexts` 差集、12 項不可變 `ro.*` 寫入計數、枚舉後重掃 150+ 個 `prop_area` 的刪除墓碑與物理分配單調性。
+- **`D3` 系統屬性共享記憶體域與唯讀屬性竄改（`prop_area_integrity`）**：`property_info` 與磁碟 `*_property_contexts` 差集、12 項不可變 `ro.*` 寫入計數、`user` 建置 `ro.force.debuggable=1`、屬性區映射 `(deleted)` / inode 替換、經 RTC 校準的 `properties_serial` 相對 `ctime` 滯後、150+ 個 `prop_area` 刪除墓碑與物理分配單調性。
 - **`D4` 行程入口錨點、內核版本與晶片標識一致（`kernel_entry_anchor`）**：`AT_ENTRY` 三源一致、`[vdso]` 版本對照 `uname()`、綁核讀取 `MIDR_EL1`。
-- **`D1A` 內核系統呼叫 ABI 優先序與哨兵頁校驗（`kernel_abi_guard`）**：以 `PROT_NONE` 哨兵頁與 `execveat (281)` 驗證「先取路徑、後校驗旗標」順序。
+- **`D1A` 內核系統呼叫 ABI 優先序與哨兵頁校驗（`kernel_abi_guard`）**：以 `PROT_NONE` 哨兵頁與 `execveat (281)` 驗證「先取路徑、後校驗旗標」順序，並在放行 `__NR_reboot` 時追加非同步訊號安全子行程驗證是否發生異常句柄注入。
 - **`D5` 負長度截斷系統呼叫邊界行為異常（`abi_truncate_boundary`）**：僅於 AArch64 內核啟用（其他 ABI 降級「不可用」）；`__NR_truncate (45)` 原生在 `user_path()` 前即返 `-EINVAL`；依內核 `< 6.7`（Tier 1）與 `>= 6.7`（Tier 2）兩種模式偵測額外頁存取，全非同步訊號安全且零 `malloc`。
-- **`D6` 策略節點時間戳斷層與服務軟重啟代際（`policy_timestamp_chronometer`）**：`/sys/fs/selinux/enforce` 修改時間相對其他策略節點與開機時間的斷層（Tier 1），以及 `init.svc.zygote` / `surfaceflinger` / `sys.boot_completed` 對照 `statsd` / `tombstoned` 的軟重啟代際（Tier 2）。
+- **`D6` 策略節點時間戳斷層與服務軟重啟代際（`policy_timestamp_chronometer`）**：`/sys/fs/selinux/enforce` 修改時間相對其他策略節點與開機時間的斷層（Tier 1），以及 `init.svc.zygote` / `surfaceflinger` / `sys.boot_completed` 聯動 `crashrecovery.rescue_boot_count=0` 對照 `statsd` / `tombstoned` 的軟重啟代際（Tier 2）。
 
 ---
 

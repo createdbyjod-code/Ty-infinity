@@ -17,7 +17,7 @@
 3. 对自身 UID 调用 `setpriority(PRIO_USER, my_uid, +10)` 会永久降低本进程调度优先级（改传 `-20` 可在 `find_user()` 之后因权限不足返回 `-EACCES`，达到零副作用的等效观测）；
 4. 并发 `Signature.initSign()` 的硬件槽位压测若先于常规密钥证明运行，会触发安全芯片 LRU 驱逐，干扰正常密钥操作。
 
-因此 `v2.6.0` 在零 STL C++20 原生引擎 [hb_engine.cpp](../native-core/src/hb_engine.cpp)、[hb_snapshot.cpp](../native-core/src/hb_snapshot.cpp)、跨架构系统调用层 [hb_arch_syscall.hpp](../native-core/src/hb_arch_syscall.hpp) 与 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中强制实施以下拓扑序（兼容 `arm64-v8a` / `armeabi-v7a` / `x86_64`，零 `libc++`/`__cxa_atexit` 自污染）：Phase 0–1 先冻结现场，再由 `HoneypotViewModel` 并发扇出独立的 Binder / 隔离进程引擎，兼顾零自污染与 50%–70% 提速。
+因此 `v2.6.1` 在零 STL C++20 原生引擎 [hb_engine.cpp](../native-core/src/hb_engine.cpp)、[hb_snapshot.cpp](../native-core/src/hb_snapshot.cpp)、跨架构系统调用层 [hb_arch_syscall.hpp](../native-core/src/hb_arch_syscall.hpp) 与 [HoneypotViewModel.kt](../app/src/main/java/com/scdetector/app/HoneypotViewModel.kt) 中强制实施以下拓扑序（兼容 `arm64-v8a` / `armeabi-v7a` / `x86_64`，零 `libc++`/`__cxa_atexit` 自污染）：Phase 0–1 先冻结现场，再由 `HoneypotViewModel` 并发扇出独立的 Binder / 隔离进程引擎，兼顾零自污染与 50%–70% 提速。
 
 | 阶段 | 模式 | 执行内容与隔离机制 | 消费的检测项 |
 | :--- | :--- | :--- | :--- |
@@ -102,7 +102,7 @@
   - 识别未登记的 `\x7fELF`（校验 `EM_AARCH64`）、抹头匿名 ELF 三段聚类、带特殊标签的匿名 TLS 分配页与无名结构页、未加载库上的 `mlock` 跳板页（`VmFlags: lo`）以及 4 页脏 `---p` 故障陷阱映射；全部采用 `mincore()` + 安全管道读内存（零 RSS 膨胀、无 MTE 崩溃），加载 GPU / WebView 时对无特征的纯匿名可执行页降级防误报。
 - **`B5` 核心共享库代码段磁盘与内存一致性（`core_elf_text_audit`）**：Phase 0b 将核心库 `.text`（上限 32MB）与磁盘逐字节比对。
 - **`B5` 全量符号跳转表与全局偏移表归属审计（`full_elf_got_audit`）**：审计至多 2,048 个库的 `DT_RELA`/`DT_REL` `JUMP_SLOT` 与 `GLOB_DAT`（`STT_FUNC`，覆盖 `-fno-plt` 与 ARM64/ARM32/x86_64），并以 `dladdr` 校验关键系统调用包装符号的函数入口。
-- **`B5` 进程句柄、匿名内存文件与套接字环境（`proc_fd_memfd_env`）**：`fcntl(F_GET_SEALS)` 检查只读密封的非 JIT `memfd`，以及非 `/dev/socket/` 的 `SO_PEERCRED uid == 0` 套接字（Tier 2 启发式）。
+- **`B5` 进程句柄、匿名内存文件与套接字环境（`proc_fd_memfd_env`）**：`fcntl(F_GET_SEALS)` 检查只读密封的非 JIT `memfd`、非 `/dev/socket/` 的 `SO_PEERCRED uid == 0` 套接字（Tier 2），并核验内核匿名驱动句柄及 `readlink` 指向真实路径却 `fstatfs == ANON_INODE_FS_MAGIC`（伴字符设备 `st_rdev == 0` / 异常安全上下文）的匿名包装句柄（Tier 1）。
 - **`B6` 用户进程优先级系统调用双向一致性（`user_prio_consistency`）**
   - 采用无降权的 `setpriority(PRIO_USER, u, -20)` 与当前用户空间（`uid / 100000`）感知窗口，比对查询 / 设置的双向结果（含瞬态 `lmkd` 抖动单次复核）。
   - **主动上下文切换锁步**：原生 `getpriority` / `setpriority` 只持有非睡眠读锁，连续 32 次调用的 `/proc/thread-self/status` `voluntary_ctxt_switches` 增量为 `0`；而 `SECCOMP_RET_USER_NOTIF` 必经 `wait_for_completion_interruptible()` 调度睡眠，32 次调用会精确产生 `>= 28` 次切换（实机 `32/32` 对照 `getpid` 的 `0/0`，2 轮均成立）。即使拦截方同时同步处理 `setpriority`、或隐藏列表为空，也能检出。
@@ -134,6 +134,7 @@
   - **通道 1（增量安装会话校验短路）**：以 `PackageInstaller.SessionParams(MODE_INHERIT_EXISTING)` 暂存 10 字节无效内容 `"not an apk"` 到 `"base.apk"` 并 `commit`（零权限、零 `<queries>`、零安装确认弹窗）。`system_server` 异步线程以系统身份先查基包是否存在、再解析暂存文件，未安装返回 `INSTALL_FAILED_INVALID_APK (-2, Missing existing base package)`，已安装则进入解析阶段返回 `INSTALL_PARSE_FAILED_NOT_APK (-100)`。
   - **生产级自校准与防误报**：扫描前清理本 UID 残留会话；先对本 App（阳性）与两个不存在对照（阴性）做三点自校准，仅在阴性一致且阳性分化时启用批量扫描（若系统已修补则优雅降级为「不可用」）；单共享 `RECEIVER_NOT_EXPORTED` 接收器按 `sessionId` 多路复用 + 3 路有界并发 + 4.0s 硬超时；命中任意分层风险包必经近邻不存在对照复核；并通过 `com.android.settings` 校准系统包后探测 `com.tencent.soter.soterserver` 供 `A11` 四路联合反隐藏。
   - **通道 2（厂商只读侧载记录，致谢社区 Issue `#2`）**：零权限读取欧加系 `Settings.Secure.debug_package` 侧载包名列表，严格仅与分层高危/伴生包名单比对（普通侧载软件零误报；非适用机型自动忽略）。
+  - **通道 3（合规深链与打包结构多信号审计）**：通过标准 `<queries>` 声明检索注册特定深链协议的应用，并要求至少两项独立结构信号（隔离孵化预加载/引导组件、内嵌原生组件组合或 `1980-01-01` 打包时间戳分叉）并存才判 Tier 1，可穿透改包名/重打包管理包且保持零误报。
 
 ### 域 C：挂载拓扑与文件系统（9 项）
 
@@ -151,7 +152,7 @@
   - 合法厂商只读叠加挂载需同时满足四个结构条件：`ro`、无 `upperdir/workdir`、全部 `lowerdir` 锚定只读系统 / 厂商前缀（或 HyperOS 安全相对路径）、不含 `/data/` / `/cache/` / `/debug_ramdisk`。
   - 分别查询 `statx(STATX_MNT_ID)`（32 位，对照 `mountinfo`）与 Linux 6.8+ 的 `statx(STATX_MNT_ID_UNIQUE)`（64 位单调 ID），以 `/data` 为时间基线识别核心只读分区的后置挂载；`mountstats` 仅在返回 `ENOENT` 时告警（Release 包的 `EACCES` 为正常）。
   - 记录系统 `app` 目录或 SOTER 路径上的非厂商叠加 / `tmpfs` / `/data` 绑定挂载（`soterMountAnom`）；`mnt_id` 间隔在解析 `master:<N>` 传播组并豁免厂商合法只读叠加及严格相邻传播组后仅作原始取证遥测（`holes` / `idaGapsSkipped` / `holeSample`），不单独判疑，以免疫强停冷启时的全局 `mnt_id_ida` 号池碎片。
-- **`C6` 全局异常挂载残留与预加载页内容异常（`vfs_global_residue`）**：审计非 `/sys/kernel/debug` 的 `debugfs`、`/proc` 与 `/sys` 下的 `tmpfs` 遮蔽（排除 `/sys/fs/cgroup`）、Zygote 继承映射的设备分裂（64 位 `major()` / `minor()`）、带阴性哨兵的 `/sys/fs/ext4/loop*` 差集与根挂载传播组；并抽取至多 32 个已驻留、零脏页的只读 Zygote 映射，经安全管道读取内存首 4KB 与重新打开磁盘的 `pread64(0, 4096)` 逐字节比对。
+- **`C6` 全局异常挂载残留与预加载页内容异常（`vfs_global_residue`）**：审计非 `/sys/kernel/debug` 的 `debugfs`、`/proc` 与 `/sys` 下的 `tmpfs` 遮蔽（排除 `/sys/fs/cgroup`）、Zygote 继承映射的设备分裂（64 位 `major()` / `minor()`）及只读系统 VMA 孤立设备号（懒卸载后其底层设备号从 `mountinfo` 完全消失）、带阴性哨兵的 `/sys/fs/ext4/loop*` 差集与根挂载传播组；并抽取至多 32 个已驻留、零脏页的只读 Zygote 映射，经安全管道读取内存首 4KB 与重新打开磁盘的 `pread64(0, 4096)` 逐字节比对。
 - **`C7` 句柄挂载标识与文件系统元数据一致性（`vfs_fdinfo_consistency`）**：复用 Phase 1 的 `O_PATH` 句柄，读取独立实现路径 `/proc/self/fdinfo/<fd>` 的 `mnt_id` / `ino`，并经 `statfs("/proc/self/fd/<fd>")` 绕过路径名拦截获取 `f_type` / `f_fsid`，与 `statx` 及父目录基线三方比对（覆盖 EROFS 与 EXT4）。
 - **`C8` 只读目录定位幂等性与游标序列异常（`vfs_dir_lseek`）**：对 20+ 个高频只读系统目录核验三项不变量——① 连续 3 次 `lseek(fd, 0, SEEK_END)` 应幂等（虚拟目录视图会返回递增的 `1, 2, 3`）；② 新打开的目录 `lseek(fd, 12, SEEK_SET)` 不应返回 `-EINVAL`；③ EROFS / EXT4 目录 `getdents64` 前 4 项 `d_off` 不应呈现反物理的线性 `1, 2, 3, 4`。这些特征即使调用方被分配到「伪装视图」作用域仍会暴露。
 - **`C9` 文件事件监控底层设备号与句柄异常（`vfs_inotify_fdinfo`）**：利用内核 `fs/notify/fdinfo.c` 直接打印 `s_dev = (major << 20) | minor`、真实 `i_ino` 与 `fhandle-bytes:` 的特性，先按超级块建立 `fhandle-bytes` 基线，再对非符号链接的只读目标（`IN_ATTRIB | IN_DONT_FOLLOW`，并经 `O_PATH` 排除厂商合法叠加挂载）注册监控，校验 `sdev` / `ino` 与 `statx` 一致、无合成节点号、无 `fhandle-bytes` 缺失、无 `-EOPNOTSUPP`。
@@ -160,16 +161,16 @@
 
 - **`D1` 隔离孵化器安全策略与状态页一致性（`appzygote_selinux_status`）**
   - 在隔离孵化器中读取 `/sys/fs/selinux/access` 的精确权限掩码（排除原厂 `user` 构建空类型的 `0x4` 基线），并核对第 5 字段 `avd.seqno == status.policyload`（含 `avd.seqno >= 4` 而 `policyload == 0` 的静默热重载脱节）。
-  - 状态页深层接口：`enforce` 与状态页对齐、`fstatfs == SELINUX_MAGIC`、`st_size == 0`、`pread64(off=4)` 偏移行为正确、`mmap` 非零偏移 / 多页必返 `-EIO`、`mmap(RW)` 与 `mprotect(RW)` 被拒绝、`VmFlags` 含 `io/pf/de/dd` 且无 `mw`——伪造的状态页难以同时满足。
+  - 状态页深层接口：`enforce` 与状态页对齐、`fstatfs == SELINUX_MAGIC`、`st_size == 0`、`pread64(off=4)` 偏移行为正确、`mmap` 非零偏移 / 多页必返 `-EIO`、`mmap(RW)` 与 `mprotect(RW)` 被拒绝、`VmFlags` 含 `io/pf/de/dd` 且无 `mw`——伪造的状态页难以同时满足；同步以控参方式核查次级 `selinuxfs` 写端点（无权即安全跳过），并采集 `sidtab_hash_stats` 与 `NETLINK_SELINUX` 绑定遥测。
 - **`D2` 多进程只读挂载与目录视野差分异常（`tri_process_view_diff`）**：主进程（`10xxx`）、隔离孵化器（`90xxx`）与隔离进程（`99xxx`）三方比对只读挂载哈希、轻量 EROFS / `renameat2` 结果，以及 7 个只读目录（含 `/system_ext/app`、`/product/app`）的有序文件名哈希与 10 个热点文件（含两处 `SoterService.apk`）的 `statx` / `pread64` 内容哈希（严格排除 `-EACCES`），暴露按进程或按 UID 分配的不同视野，并输出 `soterScopeSplit` 供 `A11` 联合判定。
 - **`D2S` 安全强制模式与策略接口访问异常（`selinux_enforcing_audit`）**：`/sys/fs/selinux/{enforce,status,policyvers}` 的 DAC 权限是世界可读，但强制模式下 SELinux 会拒绝普通应用读取；以 `openat(O_RDONLY)` 直接探测，能打开即说明处于宽容模式（修复了「DAC 拒绝掩盖 MAC 状态」的盲区）。
-- **`D3` 系统属性共享内存域与只读属性篡改（`prop_area_integrity`）**：解析二进制 `PropertyInfoArea`（校验 `minimum_supported_version <= 1`）并与磁盘 `*_property_contexts` 求差集；枚举 12 项启动期不可变 `ro.*` 的写计数 `(serial >> 1) & 0x7fff`（排除多分区 `build.prop` 合法覆盖）；在属性枚举后重扫全部 150+ 个可读 `prop_area`，检查删除留下的空叶墓碑、`ro.boot.selinux=permissive` 与安全属性的物理分配顺序单调性。
+- **`D3` 系统属性共享内存域与只读属性篡改（`prop_area_integrity`）**：解析二进制 `PropertyInfoArea`（校验 `minimum_supported_version <= 1`）并与磁盘 `*_property_contexts` 求差集；枚举 12 项启动期不可变 `ro.*` 的写计数 `(serial >> 1) & 0x7fff`（排除多分区 `build.prop` 合法覆盖）；核查 `user` 构建下的 `ro.force.debuggable=1`、`/dev/__properties__/*` 映射 `(deleted)` / inode 替换及经冷启 RTC 校准的 `properties_serial` 相对 `property_info` `st_ctime` 滞后；在属性枚举后重扫全部 150+ 个可读 `prop_area`，检查删除留下的空叶墓碑、`ro.boot.selinux=permissive` 与安全属性的物理分配顺序单调性。
 - **`D4` 进程入口锚点、内核版本与芯片标识一致（`kernel_entry_anchor`）**：核验 `getauxval(AT_ENTRY)`、`/proc/self/auxv` 与主可执行文件 `base + e_entry` 三源一致；解析 `[vdso]` 的 `.note.Linux` 版本（带边界检查）对照 `uname()`；在绑核子进程中读取 EL0 `MRS MIDR_EL1` 对照 `/proc/cpuinfo`。
-- **`D1A` 内核系统调用 ABI 优先级与哨兵页校验（`kernel_abi_guard`）**：在按动态页长对齐的一次性子进程中，以 `PROT_NONE` 哨兵页与 `execveat (281)` 等调用验证内核「先取路径、后校验标志」的参数处理顺序（`getname_flags()` 先于 `do_execveat_common()`），拦截层改变顺序即暴露。
+- **`D1A` 内核系统调用 ABI 优先级与哨兵页校验（`kernel_abi_guard`）**：在按动态页长对齐的一次性子进程中，以 `PROT_NONE` 哨兵页与 `execveat (281)` 等调用验证内核「先取路径、后校验标志」的参数处理顺序（`getname_flags()` 先于 `do_execveat_common()`），拦截层改变顺序即暴露；并在 Seccomp 放行 `__NR_reboot` 时追加异步信号安全子进程核查是否存在异常句柄注入。
 - **`D5` 负长度截断系统调用边界行为异常（`abi_truncate_boundary`）**：仅在 AArch64 内核启用（其他 ABI 自动降级为「不可用」）；对 `__NR_truncate (45)` 传入负长度——原生 `do_sys_truncate()` 在调用 `user_path()` 复制路径之前即返回 `-EINVAL`，若拦截路径提前读取用户态路径内存则会留下页访问差异。按内核 `< 6.7`（懒分配页 `mincore 0→1`，Tier 1）与 `>= 6.7`（32MB 冷页 3 轮交错计时，Tier 2）两种模式在全异步信号安全子进程中检测，全程零 `malloc`。
 - **`D6` 策略节点时间戳断层与服务软重启代际（`policy_timestamp_chronometer`）**
   - 以 `newfstatat` 读取 `/sys/fs/selinux/enforce` 的 VFS 修改时间，与 `class` / `booleans` / `policy` 节点及开机时间对比，识别开机后很久才被改写的时间断层（Tier 1）。
-  - 经 Bionic `prop_area` 审计 `init.svc.zygote`（`>= 3`）、`init.svc.surfaceflinger`（`>= 3`）与 `sys.boot_completed`（`>= 1`）的写入代际，对照从未重启的 `statsd` / `tombstoned`（`== 0`），识别「仅用户空间软重启」的痕迹（独立 Tier 2，避免 GPU 看门狗导致的误报）。
+  - 经 Bionic `prop_area` 审计 `init.svc.zygote`（`>= 3`）、`init.svc.surfaceflinger`（`>= 3`）与 `sys.boot_completed`（`>= 1`）的写入代际，联合 `crashrecovery.rescue_boot_count=0` 交叉核验并对照从未重启的 `statsd` / `tombstoned`（`== 0`），识别「仅用户空间软重启」的痕迹（独立 Tier 2，避免 GPU 看门狗导致的误报）。
 
 ---
 

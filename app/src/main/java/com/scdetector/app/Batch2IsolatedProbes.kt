@@ -500,6 +500,11 @@ object Batch2IsolatedRunner {
         val mmRwErr = az.optInt("mmRwErr", 13)
         val mprotErr = az.optInt("mprotErr", 0)
         val vmFlagsOk = az.optInt("vmFlagsOk", -1)
+        val unhookedSeOpenMask = az.optInt("unhookedSeOpenMask", 0)
+        val unhookedSeHits = az.optInt("unhookedSeHits", 0)
+        val unhookedSeEv = az.optString("unhookedSeEv", "")
+        val sidtabEntries = az.optInt("sidtabEntries", -1)
+        val nlSelinuxBindOk = az.optInt("nlSelinuxBindOk", 0)
 
         val d1Hits = mutableListOf<String>()
         if ((suFlags and 1) != 0 || suAllow == 0xffffffffL || (baseAllow > 0L && suAllow > baseAllow && suAllow >= 0xffffL)) {
@@ -513,6 +518,9 @@ object Batch2IsolatedRunner {
         }
         if (ctxCtrlOk && ctxAdbrootRc > 0) {
             d1Hits += "injected u:r:adbroot:s0 active in kernel sepolicy"
+        }
+        if (unhookedSeHits > 0) {
+            d1Hits += if (unhookedSeEv.isNotEmpty()) unhookedSeEv else "secondary selinuxfs endpoint resolved privileged domain (hits=$unhookedSeHits)"
         }
         if (enfFileErr == 0 && enfFileVal == 0) {
             d1Hits += "AppZygote /sys/fs/selinux/enforce == 0 (SELinux Permissive!)"
@@ -567,7 +575,8 @@ object Batch2IsolatedRunner {
         val d1Ev = "az_uid=${az.optInt("uid")} ctx=${az.optString("selinuxCtx")} " +
             "av(su=0x${suAllow.toString(16)}/f$suFlags,ksu=rc$ksuRc,mag=rc$magRc,seq=$avdSeqno) " +
             "enf=$enfFileVal status(open=$stOpenErr rd=$rdOk[$rdSeq/$rdPl] mm=$mmOk[$mmSeq/$mmPl] " +
-            "magic=$stMagicOk sz=$stSize pread=$stPreadOk off=$mmOffErr 2pg=$mm2PgErr rw=$mmRwErr mprot=$mprotErr)"
+            "magic=$stMagicOk sz=$stSize pread=$stPreadOk off=$mmOffErr 2pg=$mm2PgErr rw=$mmRwErr mprot=$mprotErr) " +
+            "seEp=$unhookedSeOpenMask/$unhookedSeHits sidtab=$sidtabEntries nl=$nlSelinuxBindOk"
 
         val d1Finding = when {
             d1Hits.isNotEmpty() -> HoneyBadgerFinding(

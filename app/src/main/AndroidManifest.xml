@@ -5,11 +5,19 @@
     <!-- Used strictly for manual update.json check in Settings; all detection probes remain 100% offline -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Android 11+ package visibility strictly for binding the exported biometric hardware key service (A11) -->
+    <!-- Android 11+ package visibility strictly for A11 biometric service and B16 deep-link structural audit -->
     <queries>
         <package android:name="com.tencent.soter.soterserver" />
         <intent>
             <action android:name="com.tencent.soter.soterserver.ISoterService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="ksu" android:host="action" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="ksu" android:host="webui" />
         </intent>
     </queries>
 

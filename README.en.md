@@ -29,13 +29,13 @@
 
 ## Key Highlights at a Glance
 
-| Dimension | `v2.6.0` Design Baseline |
+| Dimension | `v2.6.1` Design Baseline |
 | :--- | :--- |
 | **Sandbox Boundary** | Standard unprivileged app sandbox (no special permissions, `Seccomp=2`), all 53 checks run 100% offline; network permission is used solely for manual *Check Updates* in Settings (HTTPS only, GitHub hosts only, 64KB cap). |
 | **Native Core** | Zero-STL C++20 (`-DANDROID_STL=none -fno-exceptions -fno-rtti -fno-use-cxa-atexit`) + RAII primitives + minimal ARM64 / ARM32 / x86_64 syscall abstraction; 16KB ELF page-aligned on 64-bit with zero `libc++` / `__cxa_atexit` self-pollution. |
 | **Deterministic Invariants** | All 53 checks are anchored to AOSP and Linux kernel source-verified invariants and self-calibrated channels, with neutral anomaly titles, full summaries, core evidence strings, and complete `rawEvidence` telemetry. |
 | **Key & Biometric Verification** | Bundles Google official hardware attestation roots (2016–2026, including the post-quantum root) and **1,828** official offline revocation entries; integrates the official SOTER SDK (BSD-3-Clause); classifies 6 boot states and gracefully handles offline RKP. |
-| **Client & Verification** | Material 3 Expressive (collapsed cards, EN/ZH UI, 3 theme modes, dynamic color, one-tap `.md` / JSON export); verified with 33 JVM unit tests, 95 native unit tests across `x86_64` & `arm64-v8a`, and 0 Release Lint errors. |
+| **Client & Verification** | Material 3 Expressive (collapsed cards, EN/ZH UI, 3 theme modes, dynamic color, one-tap `.md` / JSON export); verified with 34 JVM unit tests, 95 native unit tests across `x86_64` & `arm64-v8a`, and 0 Release Lint errors. |
 
 ---
 
@@ -51,7 +51,7 @@
 
 ### 1.2 Zero-Pollution 6-Phase Pipeline
 
-Running checks in arbitrary order makes them interfere with each other (an early `fork()` changes memory page state, an early library load changes linker state, and concurrent hardware key operations evict each other's slots). `v2.6.0` therefore orders all checks into 6 phases by side-effect level: the first two phases "freeze the scene" with read-only sampling, later phases run checks with side effects, and anything that alters process state runs in a disposable child process or a separate process.
+Running checks in arbitrary order makes them interfere with each other (an early `fork()` changes memory page state, an early library load changes linker state, and concurrent hardware key operations evict each other's slots). `v2.6.1` therefore orders all checks into 6 phases by side-effect level: the first two phases "freeze the scene" with read-only sampling, later phases run checks with side effects, and anything that alters process state runs in a disposable child process or a separate process.
 
 ```mermaid
 flowchart TD
@@ -112,7 +112,7 @@ flowchart TD
 | **B4** | VMA↔Linker Closure, Stealth ELF & JIT Audit (`vma_linker_closure`) | P0 | Reconciles memory maps with the linker's loaded list to find unregistered executable pages, header-stripped ELF images, fake JIT caches and locked trampoline pages. |
 | **B5** | Core ELF .text Disk-vs-Memory Byte Integrity (`core_elf_text_audit`) | P0 | Compares core library code in memory (up to 32MB) byte-for-byte with the on-disk file. |
 | **B5** | Full ELF PLT/GOT & GLOB_DAT Ownership Audit (`full_elf_got_audit`) | P0 | Audits `DT_REL` / `DT_RELA` function jump table entries across up to 2,048 loaded libraries (with chunked safe copying) to confirm they all point to legitimate entry points. |
-| **B5** | Process FD, Sealed memfd, Peer Socket & Thread Audit (`proc_fd_memfd_env`) | P0 | Checks for abnormally sealed anonymous memory files, sockets connected to privileged peers, and thread state (heuristic). |
+| **B5** | Process FD, Sealed memfd, Peer Socket & Thread Audit (`proc_fd_memfd_env`) | P0 | Checks for abnormally sealed anonymous memory files, wrapped anon-inode FDs spoofing real paths (`ANON_INODE_FS_MAGIC` / `st_rdev == 0`), sockets connected to privileged peers, and thread state. |
 | **B6** | User Priority Syscall Bidirectional Consistency (`user_prio_consistency`) | P3 | Compares get/set user priority results and uses a 1:1 voluntary context-switch lockstep to catch syscalls intercepted via userspace notification. |
 | **B6** | Live System Anchor UID Priority Query Audit (`live_anchor_prio`) | P3 | Queries priority for system component UIDs that must be running, confirming they are not selectively hidden. |
 | **B7** | Debug Settings Consistency & InstallSource Closure (`debug_settings_install_src`) | P2 | Cross-checks the debug toggle across Settings, low-level properties and USB state, and verifies install-source signatures of system packages (aware of Android 17 native redaction). |
@@ -127,7 +127,7 @@ flowchart TD
 | **B13** | Isolated Profile Mirror & Live Cgroup Consistency (`isolated_profile_cgroup`) | P5 | From an isolated process, compares app profile and data directories, and live process groups with priority queries, to catch per-app selective hiding (no false positives from uninstall leftovers). |
 | **B14** | User Priority Threshold Boundary Step Anomaly (`prio_threshold_step`) | P4 | Symmetric timing samples for absent UIDs on both sides of the 10000 boundary reveal response steps caused by selective rules (heuristic, with a 1.5s timeout guard). |
 | **B15** | Early Process I/O Accounting & Channel Audit (`early_io_accounting`) | P5 | Compares kernel I/O counters at the earliest startup moment between equal-name-length normal and isolated processes to reveal extra binary short-write handshakes (heuristic, vendor log noise filtered). |
-| **B16** | Package Installer Session & Sideload Ledger Audit (`pkg_installer_oracle`) | P5 | Combines a zero-permission incremental install-session validation oracle (3-point calibration + near-miss confirmation, zero UI) with vendor read-only sideload records to verify high-risk privileged/hooking managers and corroborate A11 anti-hiding. |
+| **B16** | Package Installer Session & Sideload Ledger Audit (`pkg_installer_oracle`) | P5 | Combines a zero-permission incremental install-session validation oracle (3-point calibration + near-miss confirmation, zero UI), a compliant deep-link and APK structural multi-signal audit (penetrating renamed/repacked managers), and vendor read-only sideload records to verify high-risk privileged/hooking managers and corroborate A11 anti-hiding. |
 
 </details>
 
@@ -141,7 +141,7 @@ flowchart TD
 | **C3** | Read-Only Directory Layout & Real Path Audit (`vfs_ro_dirent`) | P1 | Validates offsets, lexical order, link counts and a "directory byte ledger" of read-only directories to catch filtered entries — even when size and link counts are forged. |
 | **C4** | Cross-Mount Rename Boundary & tmpfs Skeleton Audit (`vfs_rename_boundary`) | P3 | Uses error code differences from cross-mount renames to reveal hidden sub-mounts and temporary skeleton directories. |
 | **C5** | Mount Topology, Mount-ID Gaps & Overlay Audit (`vfs_mount_topology`) | P1 | Audits mount table view consistency, orphaned parent mounts, late mounts and non-vendor overlays (with a vendor read-only overlay whitelist), while recording propagation-group-filtered mount-ID gap telemetry (immune to kernel ID-pool fragmentation after force-stop). |
-| **C6** | Global Mount Residue & Preloaded Page Content Audit (`vfs_global_residue`) | P0 | Checks for non-standard debug file systems, masked system directories, and whether zygote-preloaded pages match disk content. |
+| **C6** | Global Mount Residue & Preloaded Page Content Audit (`vfs_global_residue`) | P0 | Checks for non-standard debug file systems, masked system directories, detached read-only VMA backing devices absent from `mountinfo`, and whether zygote-preloaded pages match disk content. |
 | **C7** | FD Mount-ID/Inode & Filesystem Metadata Consistency (`vfs_fdinfo_consistency`) | P1 | Three-way comparison of file descriptor info, file metadata and file system identity to catch path-level interception. |
 | **C8** | Read-Only Directory Seek Idempotency & Cursor Audit (`vfs_dir_lseek`) | P1 | Seeking to the end of a native read-only directory is repeatable and cursors are physical offsets; virtual directory views expose incrementing cursor sequences. |
 | **C9** | Inotify Backing Device/Inode & File-Handle Audit (`vfs_inotify_fdinfo`) | P3 | File watch handles expose the real backing device and inode; a mismatch with regular queries reveals redirection. |
@@ -156,11 +156,11 @@ flowchart TD
 | **D1** | AppZygote SELinux Policy & Status Page Consistency (`appzygote_selinux_status`) | P5 | Cross-checks SELinux decision sequence numbers, enforcing state and multi-dimensional status page behavior from an isolated zygote to catch forged status pages and policy hot-reloads. |
 | **D2** | Tri-Process Read-Only Mount & View Diff Audit (`tri_process_view_diff`) | P5 | Compares read-only mounts and key directory/file fingerprints across the main process, isolated zygote and isolated process to catch per-process views. |
 | **D2S** | SELinux Enforcing State & Policy Interface Audit (`selinux_enforcing_audit`) | P3 | Normal apps must not be able to read policy interfaces; if they can, the system is in permissive mode. |
-| **D3** | Property Shared-Memory Trie & Read-Only Serial Audit (`prop_area_integrity`) | P0 | Audits property shared-memory domains, write counts of read-only properties, deletion tombstones and physical allocation order. |
+| **D3** | Property Shared-Memory Trie & Read-Only Serial Audit (`prop_area_integrity`) | P0 | Audits property shared-memory domains, write counts of read-only properties, unlinked/replaced property mappings, relative `ctime` lag, `user`-build debug flags, deletion tombstones and physical allocation order. |
 | **D4** | Entry Anchor, vDSO Kernel Version & CPU-ID Check (`kernel_entry_anchor`) | P4 | Compares three sources of the process entry address, the kernel version in vDSO, and the CPU hardware ID. |
-| **D1A** | Kernel Syscall ABI Precedence & Guard Page Audit (`kernel_abi_guard`) | P4 | Uses guard pages in a disposable child to verify syscall argument validation order matches a stock kernel. |
+| **D1A** | Kernel Syscall ABI Precedence & Guard Page Audit (`kernel_abi_guard`) | P4 | Uses guard pages in a disposable child to verify syscall argument validation order matches a stock kernel, and checks for kernel FD injection whenever reboot syscalls are permitted. |
 | **D5** | Negative-Length Truncate Syscall Boundary Audit (`abi_truncate_boundary`) | P4 | On ARM64, verifies fast-fail and memory-access boundary behavior for negative-length truncate requests; gracefully degrades to `UNAVAILABLE` on non-ARM64 ABIs. |
-| **D6** | Policy Timestamp Cliff & Soft-Reboot Generation Audit (`policy_timestamp_chronometer`) | P0 | Detects gaps between policy node modification time and boot time, plus soft-reboot generation counters of core services. |
+| **D6** | Policy Timestamp Cliff & Soft-Reboot Generation Audit (`policy_timestamp_chronometer`) | P0 | Detects gaps between policy node modification time and boot time, plus soft-reboot generation counters of core services corroborated with rescue-boot count properties. |
 
 </details>
 
@@ -189,7 +189,7 @@ flowchart TD
 ## 5. Build, Test & Verification Guide (Windows PowerShell)
 
 ```powershell
-# Run all Kotlin JVM unit tests (33 tests)
+# Run all Kotlin JVM unit tests (34 tests)
 .\gradlew.bat :app:testDebugUnitTest
 
 # Run full Release Lint checks (0-error gate)

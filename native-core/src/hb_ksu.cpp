@@ -751,7 +751,8 @@ void hb_probe_c6_global_residue(hb_ctx_t *ctx) {
     hb_proc_snap_t *snap = &ctx->snap;
     hb_native_report_t *rep = ctx->rep;
 
-    int nonstd_debugfs = 0, proc_sys_tmpfs = 0, maps_ghost_dev = 0, clean_ns_anomaly = 0, extra_ext4_loops = 0;
+    int nonstd_debugfs = 0, proc_sys_tmpfs = 0, maps_ghost_dev = 0, detached_vma_dev = 0;
+    int clean_ns_anomaly = 0, extra_ext4_loops = 0;
     char ev[350] = "";
 
     /* 1. Non-standard debugfs (Tier 1) & /proc|/sys tmpfs (explicitly excluding /sys/fs/cgroup!) */
@@ -813,6 +814,27 @@ void hb_probe_c6_global_residue(hb_ctx_t *ctx) {
                          v->path, v->dev_major, v->dev_minor);
             }
             continue;
+        }
+
+        /* MNT_DETACH orphan-VMA check: RO system VMA whose backing dev is completely absent from mountinfo */
+        if (snap->mnt_count > 0 && (v->dev_major != 0 || v->dev_minor != 0)) {
+            bool dev_in_mi = false;
+            for (int j = 0; j < snap->mnt_count; j++) {
+                if (snap->mnts[j].major == v->dev_major && snap->mnts[j].minor == v->dev_minor) {
+                    dev_in_mi = true;
+                    break;
+                }
+            }
+            if (!dev_in_mi) {
+                detached_vma_dev++;
+                maps_ghost_dev++;
+                if (ev[0] == '\0') {
+                    snprintf(ev, sizeof(ev),
+                             "RO system VMA %s backed by detached dev=%u:%u (absent from mountinfo)",
+                             v->path, v->dev_major, v->dev_minor);
+                }
+                continue;
+            }
         }
 
         /* Compare VMA (dev, ino) with current namespace stat (API 28-29 & 3-ABI safe) */
@@ -915,6 +937,7 @@ void hb_probe_c6_global_residue(hb_ctx_t *ctx) {
         jw.kv_i64("nonStdDebugfs", nonstd_debugfs);
         jw.kv_i64("procSysTmpfs", proc_sys_tmpfs, true);
         jw.kv_i64("mapsGhostDev", maps_ghost_dev, true);
+        jw.kv_i64("detachedVmaDev", detached_vma_dev, true);
         jw.kv_i64("vmaContentChecked", vma_content_checked, true);
         jw.kv_i64("vmaContentSplit", vma_content_split, true);
         jw.kv_i64("cleanNsAnomaly", clean_ns_anomaly, true);
@@ -2758,11 +2781,12 @@ void hb_probe_d3_prop_integrity(hb_ctx_t *ctx) {
     memset(&rsc, 0, sizeof(rsc));
     __system_property_foreach(ro_serial_cb, &rsc);
 
-    char ro_dbg[PROP_VALUE_MAX] = "", ro_sec[PROP_VALUE_MAX] = "";
+    char ro_dbg[PROP_VALUE_MAX] = "", ro_sec[PROP_VALUE_MAX] = "", ro_fdbg[PROP_VALUE_MAX] = "";
     char adb_root[PROP_VALUE_MAX] = "", adb_sec[PROP_VALUE_MAX] = "";
     char ro_btype[PROP_VALUE_MAX] = "", ro_bsel[PROP_VALUE_MAX] = "";
     __system_property_get("ro.debuggable", ro_dbg);
     __system_property_get("ro.secure", ro_sec);
+    __system_property_get("ro.force.debuggable", ro_fdbg);
     __system_property_get("service.adb.root", adb_root);
     __system_property_get("ro.adb.secure", adb_sec);
     __system_property_get("ro.build.type", ro_btype);
@@ -2770,22 +2794,90 @@ void hb_probe_d3_prop_integrity(hb_ctx_t *ctx) {
     int adb_root_hit = (strcmp(ro_dbg, "0") == 0 && strcmp(ro_sec, "1") == 0 &&
                         (strcmp(adb_root, "1") == 0 || strcmp(adb_sec, "0") == 0));
     int boot_selinux_perm = (strcmp(ro_btype, "user") == 0 && strcasecmp(ro_bsel, "permissive") == 0);
+    int force_debuggable_hit = (strcmp(ro_btype, "user") == 0 && strcmp(ro_fdbg, "1") == 0);
+
+    // Audit /dev/__properties__/* VMAs for unlinked/rebuilt prop_area files (deleted or inode mismatch)
+    int prop_area_unlinked = 0;
+    {
+        char last_pv[256] = "";
+        for (int i = 0; i < ctx->snap.vma_count; i++) {
+            const hb_vma_t *v = &ctx->snap.vmas[i];
+            if (strncmp(v->path, "/dev/__properties__/", 20) != 0) continue;
+            if (strcmp(v->path, last_pv) == 0) continue;
+            snprintf(last_pv, sizeof(last_pv), "%s", v->path);
+            if (strstr(v->path, "(deleted)") != nullptr) {
+                prop_area_unlinked++;
+                if (ev[0] == '\0') {
+                    snprintf(ev, sizeof(ev), "unlinked/rebuilt property area mapping: %s", v->path);
+                }
+                continue;
+            }
+            struct stat pst;
+            if (stat(v->path, &pst) == 0 &&
+                (static_cast<unsigned int>(major(pst.st_dev)) != v->dev_major ||
+                 static_cast<unsigned int>(minor(pst.st_dev)) != v->dev_minor ||
+                 static_cast<uint64_t>(pst.st_ino) != v->inode)) {
+                prop_area_unlinked++;
+                if (ev[0] == '\0') {
+                    snprintf(ev, sizeof(ev), "property area inode replaced: %s (maps=%llu != disk=%llu)",
+                             v->path, static_cast<unsigned long long>(v->inode),
+                             static_cast<unsigned long long>(pst.st_ino));
+                }
+            }
+        }
+    }
+
+    /* Audit properties_serial ctime lag relative to property_info (RTC-jump safe, calibrated on Snapdragon) */
+    int64_t pi_ctime = -1, ps_ctime = -1, ps_ctime_delta = 0;
+    int prop_serial_ctime_lag = 0;
+    {
+        struct stat st_pi, st_ps;
+        if (stat("/dev/__properties__/property_info", &st_pi) == 0) {
+            pi_ctime = static_cast<int64_t>(st_pi.st_ctim.tv_sec);
+        }
+        if (stat("/dev/__properties__/properties_serial", &st_ps) == 0) {
+            ps_ctime = static_cast<int64_t>(st_ps.st_ctim.tv_sec);
+        }
+        if (pi_ctime > 0 && ps_ctime > 0) {
+            ps_ctime_delta = ps_ctime - pi_ctime;
+            struct timespec rt = { 0, 0 }, bt = { 0, 0 };
+            int64_t boot_ep = (clock_gettime(CLOCK_REALTIME, &rt) == 0 &&
+                               clock_gettime(CLOCK_BOOTTIME, &bt) == 0)
+                                  ? (static_cast<int64_t>(rt.tv_sec) - static_cast<int64_t>(bt.tv_sec))
+                                  : 0;
+            if (ps_ctime > 1577836800LL && boot_ep > 1577836800LL &&
+                ps_ctime_delta > 120LL && (ps_ctime - boot_ep) > 30LL) {
+                prop_serial_ctime_lag = 1;
+                if (ev[0] == '\0') {
+                    snprintf(ev, sizeof(ev),
+                             "properties_serial ctime=%lld lags property_info=%lld (+%llds, +%llds post-boot)",
+                             static_cast<long long>(ps_ctime), static_cast<long long>(pi_ctime),
+                             static_cast<long long>(ps_ctime_delta),
+                             static_cast<long long>(ps_ctime - boot_ep));
+                }
+            }
+        }
+    }
 
     int pa_areas = 0, pa_empty_leaves = 0, pa_tombstone_areas = 0, pa_order_anom = 0;
     audit_all_prop_areas_live(&pa_areas, &pa_empty_leaves, &pa_tombstone_areas, &pa_order_anom, ev, sizeof(ev));
 
     if (boot_selinux_perm && ev[0] == '\0') {
-        snprintf(ev, sizeof(ev), "ro.build.type=user yet ro.boot.selinux='%s' (Fastboot/Magica jailbreak!)", ro_bsel);
+        snprintf(ev, sizeof(ev), "ro.build.type=user yet ro.boot.selinux='%s' (permissive boot prop)", ro_bsel);
+    }
+    if (force_debuggable_hit && ev[0] == '\0') {
+        snprintf(ev, sizeof(ev), "ro.build.type=user yet ro.force.debuggable='1' (ramdisk debug residue)");
     }
     if (adb_root_hit && ev[0] == '\0') {
         snprintf(ev, sizeof(ev), "ro.debuggable=0 & ro.secure=1 yet service.adb.root='%s' ro.adb.secure='%s'",
                  adb_root, adb_sec);
     }
     if (rsc.ro_sec_modified > 0 && ev[0] == '\0') {
-        snprintf(ev, sizeof(ev), "resetprop security ro.* serial>0: %s", rsc.first_mod);
+        snprintf(ev, sizeof(ev), "security ro.* serial_upd>0: %s", rsc.first_mod);
     }
 
-    rep->prop_diff_hits = diff_hits + rsc.ro_sec_modified + adb_root_hit + boot_selinux_perm + pa_empty_leaves;
+    rep->prop_diff_hits = diff_hits + rsc.ro_sec_modified + adb_root_hit + boot_selinux_perm +
+                          force_debuggable_hit + prop_area_unlinked + pa_empty_leaves;
 
     hb::SafeJsonWriter jw;
     const char *raw_ptr = nullptr;
@@ -2801,8 +2893,14 @@ void hb_probe_d3_prop_integrity(hb_ctx_t *ctx) {
         jw.kv_i64("roSecSerialMod", rsc.ro_sec_modified, true);
         jw.kv_i64("roOtherSerialMod", rsc.ro_other_modified, true);
         jw.kv_i64("adbRootHit", adb_root_hit, true);
+        jw.kv_i64("forceDebuggableHit", force_debuggable_hit, true);
         jw.kv_str("roBootSelinux", ro_bsel, true);
         jw.kv_i64("bootSelinuxPerm", boot_selinux_perm, true);
+        jw.kv_i64("propAreaUnlinked", prop_area_unlinked, true);
+        jw.kv_i64("propInfoCtime", pi_ctime, true);
+        jw.kv_i64("propSerialCtime", ps_ctime, true);
+        jw.kv_i64("propSerialCtimeDelta", ps_ctime_delta, true);
+        jw.kv_i64("propSerialCtimeLag", prop_serial_ctime_lag, true);
         jw.kv_i64("propAreasChecked", pa_areas, true);
         jw.kv_i64("paEmptyLeaves", pa_empty_leaves, true);
         jw.kv_i64("paTombstoneAreas", pa_tombstone_areas, true);
@@ -2812,13 +2910,15 @@ void hb_probe_d3_prop_integrity(hb_ctx_t *ctx) {
     }
 
     uint64_t dur = hb_monotonic_us() - t0;
-    const int hard = diff_hits + rsc.ro_sec_modified + adb_root_hit + boot_selinux_perm + pa_empty_leaves;
-    const int soft = pa_order_anom;
+    const int hard = diff_hits + rsc.ro_sec_modified + adb_root_hit + boot_selinux_perm +
+                     force_debuggable_hit + prop_area_unlinked + pa_empty_leaves;
+    const int soft = pa_order_anom + prop_serial_ctime_lag;
     if (hard > 0) {
-        char sum[220];
+        char sum[240];
         snprintf(sum, sizeof(sum),
-                 "Property integrity break: ctx_diff=%d ro_sec_mod=%d adb_root=%d boot_sel=%d del_leaf=%d (%d ro.*)",
-                 diff_hits, rsc.ro_sec_modified, adb_root_hit, boot_selinux_perm, pa_empty_leaves, rsc.ro_total);
+                 "Property integrity break: ctx_diff=%d ro_sec_mod=%d adb_root=%d fdbg=%d boot_sel=%d unlinked=%d del_leaf=%d (%d ro.*)",
+                 diff_hits, rsc.ro_sec_modified, adb_root_hit, force_debuggable_hit, boot_selinux_perm,
+                 prop_area_unlinked, pa_empty_leaves, rsc.ro_total);
         hb_add_finding_ex(rep, "D3", "ksu_prop_integrity", "ksu_abi",
                           "系统属性共享内存域与只读属性篡改",
                           1, 60, 0, HB_ISO_IN_PROC, dur, HB_VERDICT_DETECTED,
@@ -2826,8 +2926,8 @@ void hb_probe_d3_prop_integrity(hb_ctx_t *ctx) {
     } else if (soft > 0) {
         char sum[220];
         snprintf(sum, sizeof(sum),
-                 "Property bump-allocator order anomaly: order_anom=%d across %d prop_areas",
-                 pa_order_anom, pa_areas);
+                 "Property metadata anomaly: order_anom=%d serial_ctime_lag=%d across %d prop_areas",
+                 pa_order_anom, prop_serial_ctime_lag, pa_areas);
         hb_add_finding_ex(rep, "D3", "ksu_prop_integrity", "ksu_abi",
                           "系统属性共享内存域与只读属性篡改",
                           2, 30, 0, HB_ISO_IN_PROC, dur, HB_VERDICT_SUSPICIOUS,
@@ -3487,12 +3587,80 @@ void hb_probe_d1a_abi_oracle(hb_ctx_t *ctx) {
         if (!ev[0]) snprintf(ev, sizeof(ev), "prctl(0x5f5f5f51)=%ld", r_pr);
     }
 
+    int rb_fd_injected = 0;
+    int rb_fd_val = -1;
+    char rb_fd_target[96] = "";
     if (rep->uid != 0) {
         s_rb = hb_fork_safe_syscall(pg, __NR_reboot, 0x11111111L, 0x22222222L, 0, 0x1L, 0, 0, &r_rb);
         if (s_rb < 0) fork_errs++;
         else if (s_rb == 0 && r_rb != -EPERM) {
             anomalies++;
             if (!ev[0]) snprintf(ev, sizeof(ev), "reboot(bad_magic)=%ld", r_rb);
+        }
+        /* Zero-auth reboot FD-injection probe: run ONLY when Seccomp permitted __NR_reboot (s_rb == 0) */
+        if (s_rb == 0) {
+            int pfd[2] = { -1, -1 };
+            if (hb::sys::pipe2(pfd, O_CLOEXEC) == 0) {
+                hb::ScopedFd pr(pfd[0]);
+                hb::ScopedFd pw(pfd[1]);
+                struct {
+                    int fd;
+                    long ret;
+                    char target[96];
+                } pkt;
+                memset(&pkt, 0, sizeof(pkt));
+                pkt.fd = -1;
+                pid_t cpid = fork();
+                if (cpid == 0) {
+                    (void)hb::sys::close(pfd[0]);
+                    int kfd = -1;
+                    long rc = hb_raw_syscall6(__NR_reboot,
+                                              static_cast<long>(static_cast<int32_t>(0xDEADBEEFu)),
+                                              static_cast<long>(static_cast<int32_t>(0xCAFEBABEu)),
+                                              0L, ptr_arg(&kfd), 0L, 0L);
+                    pkt.fd = kfd;
+                    pkt.ret = rc;
+                    if (kfd >= 0) {
+                        /* Async-signal-safe path formatting for /proc/self/fd/<kfd> */
+                        char fp[40] = "/proc/self/fd/";
+                        size_t pos = 14u;
+                        char digs[16];
+                        size_t nd = 0;
+                        unsigned int u = static_cast<unsigned int>(kfd);
+                        do {
+                            digs[nd++] = static_cast<char>('0' + (u % 10u));
+                            u /= 10u;
+                        } while (u > 0u && nd < sizeof(digs));
+                        while (nd > 0u && pos + 1u < sizeof(fp)) {
+                            fp[pos++] = digs[--nd];
+                        }
+                        fp[pos] = '\0';
+                        long rl = hb::sys::readlinkat(AT_FDCWD, fp, pkt.target, sizeof(pkt.target) - 1u);
+                        if (rl > 0) pkt.target[rl] = '\0';
+                        (void)hb::sys::close(kfd);
+                    }
+                    (void)hb::sys::write_full_eintr(pfd[1], &pkt, sizeof(pkt));
+                    (void)hb::sys::close(pfd[1]);
+                    _exit(0);
+                } else if (cpid > 0) {
+                    pw.reset();
+                    ssize_t nr = hb::sys::read_full_eintr(pr.get(), &pkt, sizeof(pkt));
+                    int wst = 0;
+                    while (waitpid(cpid, &wst, 0) < 0 && errno == EINTR) {}
+                    if (nr == static_cast<ssize_t>(sizeof(pkt)) && pkt.fd >= 0) {
+                        rb_fd_injected = 1;
+                        rb_fd_val = pkt.fd;
+                        pkt.target[sizeof(pkt.target) - 1u] = '\0';
+                        snprintf(rb_fd_target, sizeof(rb_fd_target), "%s", pkt.target);
+                        anomalies++;
+                        if (!ev[0]) {
+                            snprintf(ev, sizeof(ev),
+                                     "reboot(magic) installed kernel driver fd=%d (%s, rc=%ld)",
+                                     rb_fd_val, rb_fd_target[0] ? rb_fd_target : "anon", pkt.ret);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -3531,6 +3699,9 @@ void hb_probe_d1a_abi_oracle(hb_ctx_t *ctx) {
         append_pair("statx", s_sx, r_sx, true);
         append_pair("prctl", s_pr, r_pr, true);
         append_pair("reboot", s_rb, r_rb, true);
+        jw.kv_i64("rebootFdInjected", rb_fd_injected, true);
+        jw.kv_i64("rebootFdVal", rb_fd_val, true);
+        jw.kv_str("rebootFdTarget", rb_fd_target, true);
         append_pair("execveat", s_ex, r_ex, true);
         append_pair("suBait", r_su, r_ct, true);
         jw.end_obj();
@@ -3906,11 +4077,12 @@ void hb_probe_d6_jailbreak_chronometer(hb_ctx_t *ctx) {
     /* J7: Official __system_property_read_callback serial counters (zero prop_info layout assumptions!) */
     char zyg_val[PROP_VALUE_MAX] = "", sf_val[PROP_VALUE_MAX] = "", bc_val[PROP_VALUE_MAX] = "";
     char last_pid[PROP_VALUE_MAX] = "", start_pid[PROP_VALUE_MAX] = "";
+    char rbc_val[PROP_VALUE_MAX] = "", sdk_str[PROP_VALUE_MAX] = "";
     uint32_t zyg_ser = 0, zyg_cnt = 0;
     uint32_t sf_ser = 0, sf_cnt = 0;
     uint32_t bc_ser = 0, bc_cnt = 0;
     uint32_t statsd_cnt = 0, tomb_cnt = 0, adbd_cnt = 0, mdrm_cnt = 0;
-    uint32_t start_pid_cnt = 0;
+    uint32_t start_pid_cnt = 0, rbc_cnt = 0;
 
     int zyg_ok    = d6_read_prop_meta("init.svc.zygote", zyg_val, sizeof(zyg_val), &zyg_ser, &zyg_cnt);
     int sf_ok     = d6_read_prop_meta("init.svc.surfaceflinger", sf_val, sizeof(sf_val), &sf_ser, &sf_cnt);
@@ -3919,14 +4091,22 @@ void hb_probe_d6_jailbreak_chronometer(hb_ctx_t *ctx) {
     int tomb_ok   = d6_read_prop_meta("init.svc.tombstoned", nullptr, 0, nullptr, &tomb_cnt);
     int adbd_ok   = d6_read_prop_meta("init.svc.adbd", nullptr, 0, nullptr, &adbd_cnt);
     int mdrm_ok   = d6_read_prop_meta("init.svc.mediadrm", nullptr, 0, nullptr, &mdrm_cnt);
+    int rbc_ok    = d6_read_prop_meta("crashrecovery.rescue_boot_count", rbc_val, sizeof(rbc_val), nullptr, &rbc_cnt);
+    __system_property_get("ro.build.version.sdk", sdk_str);
+    int api_lvl = atoi(sdk_str);
     (void)d6_read_prop_meta("persist.sys.zygote.last_pid", last_pid, sizeof(last_pid), nullptr, nullptr);
     (void)d6_read_prop_meta("persist.sys.zygote.start_pid", start_pid, sizeof(start_pid), nullptr, &start_pid_cnt);
     (void)adbd_ok; (void)mdrm_ok;
 
+    bool rescue_zero = (rbc_ok && strcmp(rbc_val, "0") == 0);
     bool j7_avail = (zyg_ok != 0 && sf_ok != 0);
     int core_stable = ((statsd_ok && statsd_cnt == 0) || (tomb_ok && tomb_cnt == 0));
-    int j7_hard = (j7_avail && zyg_cnt >= 3 && sf_cnt >= 3 && bc_ok && bc_cnt >= 1 && core_stable) ? 1 : 0;
-    int j7_soft = (!j7_hard && j7_avail && zyg_cnt >= 3 && sf_cnt >= 3 && core_stable) ? 1 : 0;
+    int j7_hard = (j7_avail &&
+                   ((zyg_cnt >= 3 && sf_cnt >= 3 && bc_ok && bc_cnt >= 1 && core_stable) ||
+                    (rescue_zero && (bc_cnt >= 1 || zyg_cnt >= 2 || sf_cnt >= 2)))) ? 1 : 0;
+    int j7_soft = (!j7_hard &&
+                   ((j7_avail && zyg_cnt >= 3 && sf_cnt >= 3 && core_stable) ||
+                    (rescue_zero && api_lvl > 0 && api_lvl < 35))) ? 1 : 0;
 
     char ev[350] = "";
     size_t elen = 0;
@@ -3984,6 +4164,8 @@ void hb_probe_d6_jailbreak_chronometer(hb_ctx_t *ctx) {
         jw.kv_str("miuiZygoteLastPid", last_pid, true);
         jw.kv_str("miuiZygoteStartPid", start_pid, true);
         jw.kv_u64("miuiZygoteStartCnt", start_pid_cnt, true);
+        jw.kv_str("rescueBootCntVal", rbc_val, true);
+        jw.kv_u64("rescueBootCntSer", rbc_cnt, true);
         jw.end_obj();
         if (jw.ok()) raw_ptr = jw.c_str();
     }
